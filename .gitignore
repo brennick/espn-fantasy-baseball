@@ -1,0 +1,28 @@
+# HAR captures contain session cookies — never commit
+*.har
+captures/
+
+# Test fixtures are derived from a user's actual league — never commit
+tests/fixtures/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Env
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

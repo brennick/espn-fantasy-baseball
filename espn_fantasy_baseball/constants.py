@@ -1,0 +1,121 @@
+"""
+ID → name maps used across the ESPN Fantasy Baseball API.
+
+ESPN encodes almost everything as integer IDs. These maps decode them.
+Missing keys are normal — ESPN adds new IDs over time; unknown IDs return None.
+"""
+
+from __future__ import annotations
+
+from enum import IntEnum
+
+BASE_URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/flb"
+SITE_API_BASE = "https://site.api.espn.com/apis"
+GAME_ID = "flb"
+
+
+class LineupSlot(IntEnum):
+    """FLB lineup-slot IDs. `lineupSlotId` on roster entries, `filterSlotIds` in filters."""
+
+    C = 0
+    FIRST_BASE = 1
+    SECOND_BASE = 2
+    THIRD_BASE = 3
+    SHORTSTOP = 4
+    OUTFIELD = 5
+    MIDDLE_INFIELD = 6
+    CORNER_INFIELD = 7
+    LEFT_FIELD = 8
+    CENTER_FIELD = 9
+    RIGHT_FIELD = 10
+    DH = 11
+    UTIL = 12
+    PITCHER = 13
+    STARTING_PITCHER = 14
+    RELIEF_PITCHER = 15
+    BENCH = 16
+    INJURED = 17
+    INFIELD = 19
+
+
+LINEUP_SLOT_LABELS: dict[int, str] = {
+    0: "C", 1: "1B", 2: "2B", 3: "3B", 4: "SS", 5: "OF",
+    6: "2B/SS", 7: "1B/3B", 8: "LF", 9: "CF", 10: "RF",
+    11: "DH", 12: "UTIL", 13: "P", 14: "SP", 15: "RP",
+    16: "BE", 17: "IL", 18: "NA", 19: "IF", 21: "INV",
+}
+
+
+POSITION_LABELS: dict[int, str] = {
+    1: "SP", 2: "C", 3: "1B", 4: "2B", 5: "3B", 6: "SS",
+    7: "OF", 8: "DH", 9: "SP", 10: "RP", 11: "SP/RP",
+}
+
+
+class StatSourceId(IntEnum):
+    REAL = 0
+    PROJECTED = 1
+
+
+class StatSplitType(IntEnum):
+    SEASON = 0
+    LAST_7 = 1
+    LAST_15 = 2
+    LAST_30 = 3
+
+
+class InjuryStatus(str):
+    ACTIVE = "ACTIVE"
+    NORMAL = "NORMAL"
+    DAY_TO_DAY = "DAY_TO_DAY"
+    FIFTEEN_DAY_IL = "FIFTEEN_DAY_IL"
+    SIXTY_DAY_IL = "SIXTY_DAY_IL"
+    SEVEN_DAY_IL = "SEVEN_DAY_IL"
+    TEN_DAY_IL = "TEN_DAY_IL"
+    OUT = "OUT"
+    SUSPENSION = "SUSPENSION"
+    BEREAVEMENT = "BEREAVEMENT"
+    PATERNITY = "PATERNITY"
+
+
+BATTING_STAT_LABELS: dict[int, str] = {
+    0: "AB", 1: "H", 2: "AVG", 3: "2B", 4: "3B", 5: "HR",
+    6: "RBI", 7: "BB", 8: "HBP", 9: "SF", 10: "SH", 11: "SB",
+    12: "CS", 13: "R", 14: "TB", 15: "GIDP", 17: "K", 18: "PA",
+    19: "XBH", 20: "SLG", 21: "OBP", 22: "OPS", 23: "SB-CS",
+    25: "RPA", 27: "TB", 29: "SBR",
+}
+
+PITCHING_STAT_LABELS: dict[int, str] = {
+    32: "GP", 33: "GS", 34: "IP", 35: "BF", 36: "P",
+    37: "H", 38: "OBA", 39: "BB", 40: "IBB", 41: "WHIP",
+    42: "HB", 43: "OOB", 44: "PB", 45: "R", 46: "ER",
+    47: "HR", 48: "K", 49: "BB-K", 50: "WP", 51: "BLK",
+    52: "PO", 53: "W", 54: "L", 55: "WPCT", 56: "SV",
+    57: "BS", 58: "SVO", 59: "HLD", 60: "ERA", 62: "CG",
+    63: "QS", 64: "NH", 66: "SHO", 74: "CG", 82: "PITCH_PER_IP",
+}
+
+STAT_LABELS: dict[int, str] = {**BATTING_STAT_LABELS, **PITCHING_STAT_LABELS}
+
+
+def resolve_stat(stat_id: int | str) -> str | None:
+    """Map a numeric stat ID to its short label. Returns None if unknown."""
+    try:
+        return STAT_LABELS.get(int(stat_id))
+    except (TypeError, ValueError):
+        return None
+
+
+MLB_TEAM_ABBREVS: dict[int, str] = {
+    0: "FA", 1: "Bal", 2: "Bos", 3: "LAA", 4: "ChW", 5: "Cle",
+    6: "Det", 7: "KC", 8: "Mil", 9: "Min", 10: "NYY", 11: "Ath",
+    12: "Sea", 13: "Tex", 14: "Tor", 15: "Atl", 16: "ChC",
+    17: "Cin", 18: "Hou", 19: "LAD", 20: "Wsh", 21: "NYM",
+    22: "Phi", 23: "Pit", 24: "StL", 25: "SD", 26: "SF",
+    27: "Col", 28: "Mia", 29: "Ari", 30: "TB",
+}
+
+
+MATCHUP_WINNER = ("HOME", "AWAY", "TIE", "UNDECIDED")
+SCORING_TYPE = ("H2H_POINTS", "H2H_CATEGORY", "ROTO", "H2H_MOST_CATEGORIES")
