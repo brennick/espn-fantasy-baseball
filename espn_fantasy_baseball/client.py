@@ -282,16 +282,21 @@ class EspnFantasyBaseball:
         )
         return ProTeamSchedules.model_validate(data)
 
-    def get_all_players(self, scoring_period_id: int = 0) -> list[dict[str, Any]]:
-        """Lightweight global player list (season-scoped, not league-scoped).
+    def get_all_players(
+        self, scoring_period_id: int = 0, *, active_only: bool = True
+    ) -> list[dict[str, Any]]:
+        """Lightweight global player index (season-scoped, not league-scoped).
 
-        Returns raw player dicts — the `players_wl` view is too sparse to
-        justify a full model. Use `get_players(...)` for league-scoped detail.
+        Returns raw player dicts. Without a filter the `players_wl` view returns
+        only a small first page (~50); ``active_only`` applies a `filterActive`
+        filter to get the full active-player list (~3-4k) — needed for name
+        resolution. Use `get_players(...)` for league-scoped detail.
         """
         data = self._get(
             f"{self.LM_READS}{self._season_path()}/players",
             views=["players_wl"],
             params={"scoringPeriodId": scoring_period_id},
+            filter=FantasyFilter.all_active() if active_only else None,
         )
         assert isinstance(data, list)
         return data

@@ -428,6 +428,75 @@ def streamers(
     return {"start_period": start, "days": days, "candidates": out}
 
 
+def matchup(
+    client: EspnFantasyBaseball, team_id: int, *, matchup_period_id: int | None = None
+) -> dict[str, Any]:
+    """Your head-to-head matchup: totals, margin, and the day-by-day flow.
+
+    (ESPN doesn't return the per-player boxscore roster for this view, so this is
+    team-level — but the daily scores are the real story of a weekly matchup.)
+    """
+    if matchup_period_id is None:
+        status = client.get_settings().status
+        matchup_period_id = status.current_matchup_period if status else 1
+    env = client.get_matchup(matchup_period_id)
+    names = _team_names(client)
+    mine = None
+    for m in env.schedule or []:
+        if m.matchup_period_id != matchup_period_id:
+            continue  # the envelope carries the whole season schedule
+        for side, opp in ((m.home, m.away), (m.away, m.home)):
+            if side and side.team_id == team_id:
+                mine = (side, opp, m.winner, side is m.home)
+    if mine is None:
+        return {"matchup_period": matchup_period_id, "found": False}
+    side, opp, winner, i_am_home = mine
+    my_pts = side.total_points or 0
+    opp_pts = (opp.total_points or 0) if opp else 0
+    my_daily = side.points_by_scoring_period or {}
+    opp_daily = (opp.points_by_scoring_period or {}) if opp else {}
+    days = sorted({int(k) for k in (*my_daily, *opp_daily)})
+    daily = [
+        {"period": d, "mine": my_daily.get(str(d), 0.0), "theirs": opp_daily.get(str(d), 0.0)}
+        for d in days
+    ]
+    result = "won" if winner == ("HOME" if i_am_home else "AWAY") else (
+        "lost" if winner in ("HOME", "AWAY") else "in progress")
+    return {
+        "matchup_period": matchup_period_id,
+        "found": True,
+        "me": names.get(team_id, f"Team {team_id}"),
+        "opponent": names.get(opp.team_id if opp else None, "?"),
+        "my_points": round(my_pts, 1),
+        "opp_points": round(opp_pts, 1),
+        "margin": round(my_pts - opp_pts, 1),
+        "leading": my_pts >= opp_pts,
+        "status": result,
+        "daily": daily,
+    }
+
+
+def injuries(client: EspnFantasyBaseball, team_id: int) -> list[dict[str, Any]]:
+    """Rostered players who are not healthy (IL / day-to-day / out)."""
+    healthy = {None, "ACTIVE", "NORMAL"}
+    env = client.get_team(team_id)
+    team = find_team(env.teams or [], team_id)
+    out = []
+    for e in (team.roster.entries if team and team.roster and team.roster.entries else []):
+        status = e.injury_status or (entry_player(e).injury_status if entry_player(e) else None)
+        if status in healthy:
+            continue
+        p = entry_player(e)
+        out.append({
+            "name": p.full_name if p else "?",
+            "team": team_abbr(p.pro_team_id if p else None),
+            "slot": slot_label(e.lineup_slot_id),
+            "status": status,
+            "player_id": p.id if p else None,
+        })
+    return out
+
+
 def scoreboard(
     client: EspnFantasyBaseball,
     *,
@@ -523,22 +592,28 @@ def player_card(
                                for c in res.candidates]}
     if not res.found:
         return {"query": query, "found": False}
+    from espn_fantasy_baseball.cli import stats
+    from espn_fantasy_baseball.cli.probables import is_pitcher
+
     pid, display = res.player_id, res.name
     env = client.get_player_card(pid)
     players = env.model_extra.get("players") if env.model_extra else None
     info: dict[str, Any] = {}
+    line: dict[str, Any] | None = None
     if isinstance(players, list) and players:
         pl = players[0].get("player", {}) if isinstance(players[0], dict) else {}
         info = {
             "id": pl.get("id"),
             "name": pl.get("fullName") or display,
             "team": team_abbr(pl.get("proTeamId")),
-            "position_id": pl.get("defaultPositionId"),
             "injury_status": pl.get("injuryStatus"),
-            "ownership": pl.get("ownership"),
             "outlook": pl.get("seasonOutlook"),
         }
-    result: dict[str, Any] = {"query": query, "found": True, "player_id": pid, "info": info}
+        model = Player.model_validate(pl)
+        line = stats.pitcher_line(model) if is_pitcher(model) else stats.hitter_line(model)
+    result: dict[str, Any] = {
+        "query": query, "found": True, "player_id": pid, "info": info, "line": line,
+    }
     if with_news:
         try:
             news = client.get_player_news([pid], days=30)

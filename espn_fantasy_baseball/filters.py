@@ -102,6 +102,14 @@ class FantasyFilter(BaseModel):
         )
 
     @classmethod
+    def all_active(cls) -> FantasyFilter:
+        """Filter the player index to all active players (not the default ~50).
+
+        Without this, the `players_wl` view returns only a small first page.
+        """
+        return cls(players=PlayersFilter(filter_active=_FilterValue(value=True)))
+
+    @classmethod
     def free_agents(
         cls,
         *,

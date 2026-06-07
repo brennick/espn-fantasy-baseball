@@ -78,13 +78,23 @@ class InjuryStatus(str):
     PATERNITY = "PATERNITY"
 
 
+# Verified against live FLB response bodies (2026). The previously-shipped map had
+# TB/SLG/OBP/OPS/R/RBI/K mislabeled; these are corrected (some counting-stat ids
+# are inferred from the league's scoring weights).
 BATTING_STAT_LABELS: dict[int, str] = {
     0: "AB", 1: "H", 2: "AVG", 3: "2B", 4: "3B", 5: "HR",
-    6: "RBI", 7: "BB", 8: "HBP", 9: "SF", 10: "SH", 11: "SB",
-    12: "CS", 13: "R", 14: "TB", 15: "GIDP", 17: "K", 18: "PA",
-    19: "XBH", 20: "SLG", 21: "OBP", 22: "OPS", 23: "SB-CS",
-    25: "RPA", 27: "TB", 29: "SBR",
+    7: "BB", 8: "TB", 9: "SLG", 11: "SB", 17: "OBP", 18: "OPS",
+    20: "RBI", 21: "R", 27: "K",
 }
+
+# Batting stat ids for a hitter's headline line.
+STAT_AVG = 2
+STAT_HR = 5
+STAT_SB = 11
+STAT_OBP = 17
+STAT_OPS = 18
+STAT_RBI = 20
+STAT_R = 21
 
 # Verified against live FLB response bodies (2026). Note stat 34 is OUTS
 # recorded — innings pitched is OUTS/3. The previously-shipped map had ERA/HR/ER

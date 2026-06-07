@@ -30,9 +30,11 @@ fb config set --league 12345 --season 2026 --team 4 \
 fb standings                 # league standings
 fb whoami                    # league summary + your roster
 fb roster                    # your roster (or: fb roster --team 7)
-fb scoreboard                # live matchup scores
+fb matchup                   # your head-to-head: totals, margin, day-by-day flow
+fb injuries                  # rostered players who are hurt / IL / day-to-day
+fb scoreboard                # this week's matchup scores
 fb freeagents --pos SP --limit 15
-fb player "Tarik Skubal"     # player card + recent news
+fb player "Freddie Freeman"  # stat line (hitter or pitcher) + outlook + news
 fb transactions
 
 # probable starters (the "P" badge from the app), for today or a future day:

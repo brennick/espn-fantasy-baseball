@@ -89,5 +89,12 @@ client's error includes the exact body sent. Capture a real move with
   `default_position_id` (unreliable in FLB — id 9 is an outfielder). For *quality*
   use `ownership.percentOwned` for the slot-fill tiebreak and `stats.pitcher_line`
   (ERA/WHIP/K) for real performance — `applied_stat_total` is noisy on future reads.
-- **Stat IDs:** the corrected pitching ids are in `constants.py` (ERA=47, OUTS=34
-  → IP=outs/3, ER=45, K=48, QS=63, WHIP=41, GS=33). Older references mislabel these.
+- **Stat IDs:** the corrected ids are in `constants.py` — pitching (ERA=47, OUTS=34
+  → IP=outs/3, ER=45, K=48, QS=63, WHIP=41, GS=33) and batting (AVG=2, TB=8, SLG=9,
+  SB=11, OBP=17, OPS=18, RBI=20, R=21, K=27). Older references mislabel these. The
+  headline number in a points league is fantasy points (`appliedTotal`), and the
+  player-card view returns several season-split entries — pick the canonical one
+  (`id == "00<season>"`); `stats.hitter_line`/`pitcher_line` do this.
+- **Name resolution:** `get_all_players()` returns only ~50 without a filter —
+  pass `active_only=True` (the default) for the full ~3-4k index. `resolve_player`
+  relies on this; numeric ids always work.

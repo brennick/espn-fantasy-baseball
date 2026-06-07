@@ -256,6 +256,46 @@ def cmd_optimize(args: argparse.Namespace, cfg: config.Config) -> int:
     return 0
 
 
+def cmd_matchup(args: argparse.Namespace, cfg: config.Config) -> int:
+    team_id = args.team if args.team is not None else config.require_team(cfg)
+    with _client(cfg) as c:
+        data = actions.matchup(c, team_id, matchup_period_id=args.matchup_period)
+    if args.json:
+        render.echo(render.as_json(data))
+        return 0
+    if not data.get("found"):
+        render.warn(f"no matchup found for team {team_id} in period {data['matchup_period']}")
+        return 1
+    sign = "+" if data["margin"] >= 0 else ""
+    render.echo(render.heading(
+        f"Matchup period {data['matchup_period']} — {data['status']}"))
+    render.echo(f"{data['me']}  {data['my_points']}   "
+                f"{'leads' if data['leading'] else 'trails'} by {sign}{data['margin']}   "
+                f"{data['opp_points']}  {data['opponent']}")
+    render.echo("")
+    render.echo(render.table(
+        ["period", data["me"][:14], data["opponent"][:14], "day"],
+        [[d["period"], round(d["mine"], 1), round(d["theirs"], 1),
+          "✓" if d["mine"] > d["theirs"] else ("✗" if d["mine"] < d["theirs"] else "=")]
+         for d in data["daily"]]))
+    return 0
+
+
+def cmd_injuries(args: argparse.Namespace, cfg: config.Config) -> int:
+    team_id = args.team if args.team is not None else config.require_team(cfg)
+    with _client(cfg) as c:
+        rows = actions.injuries(c, team_id)
+    if args.json:
+        render.echo(render.as_json(rows))
+        return 0
+    if not rows:
+        render.echo("No injuries — everyone's healthy. ✓")
+        return 0
+    render.echo(render.table(["player", "tm", "slot", "status"],
+                             [[r["name"], r["team"], r["slot"], r["status"]] for r in rows]))
+    return 0
+
+
 def cmd_scoreboard(args: argparse.Namespace, cfg: config.Config) -> int:
     with _client(cfg) as c:
         rows = actions.scoreboard(
@@ -309,6 +349,10 @@ def cmd_player(args: argparse.Namespace, cfg: config.Config) -> int:
             render.warn(f"no player matched {args.query!r}")
         return 1
     info = data.get("info", {})
+    line = data.get("line")
+    if line:
+        render.echo(render.kv({k: v for k, v in line.items() if v is not None}))
+        render.echo("")
     render.echo(render.kv({k: v for k, v in info.items() if not isinstance(v, (dict, list))}))
     for n in data.get("news", []) or []:
         render.echo(f"  • {n.get('date', '')[:10]}  {n.get('headline')}")
@@ -556,13 +600,18 @@ def build_parser() -> argparse.ArgumentParser:
     sbp.add_argument("--period", type=int, help="scoring period id")
     sbp.add_argument("--matchup-period", type=int, help="matchup period (default: current)")
 
+    mup = add("matchup", cmd_matchup, "your head-to-head matchup + day-by-day flow")
+    mup.add_argument("--matchup-period", type=int, help="matchup period (default: current)")
+
+    add("injuries", cmd_injuries, "rostered players who are hurt / IL / day-to-day")
+
     add("schedule", cmd_schedule, "full league schedule")
 
     fap = add("freeagents", cmd_freeagents, "browse free agents / waivers")
     fap.add_argument("--pos", help="filter by slot (e.g. SP, RP, OF, 1B)")
     fap.add_argument("--limit", type=int, default=25)
 
-    pp = add("player", cmd_player, "player card + recent news")
+    pp = add("player", cmd_player, "stat line + outlook + recent news")
     pp.add_argument("query", help="player id or name")
     pp.add_argument("--no-news", action="store_true")
 
