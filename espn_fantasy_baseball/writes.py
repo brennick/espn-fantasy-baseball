@@ -69,17 +69,16 @@ def lineup_transaction(
     }
 
 
-def _acquisition_item(
-    *, player_id: int, action: str, to_team_id: int = 0, from_team_id: int = 0
-) -> dict[str, Any]:
-    return {
-        "playerId": player_id,
-        "type": action,  # "ADD" | "DROP"
-        "toTeamId": to_team_id,
-        "fromTeamId": from_team_id,
-        "isKeeper": False,
-        "overallPickNumber": 0,
-    }
+def _acquisition_item(*, player_id: int, action: str, team_id: int) -> dict[str, Any]:
+    """An ADD/DROP item. ESPN wants ONLY the relevant side's team id:
+    ADD -> toTeamId, DROP -> fromTeamId. Including the other side (or a 0)
+    is rejected as "Invalid Input". Confirmed against a live transaction."""
+    item: dict[str, Any] = {"playerId": player_id, "type": action}
+    if action == "ADD":
+        item["toTeamId"] = team_id
+    else:  # DROP
+        item["fromTeamId"] = team_id
+    return item
 
 
 def free_agent_transaction(
@@ -103,27 +102,21 @@ def free_agent_transaction(
         raise ValueError("free_agent_transaction needs an add and/or a drop player id")
     items: list[dict[str, Any]] = []
     if add_player_id is not None:
-        items.append(
-            _acquisition_item(player_id=add_player_id, action="ADD", to_team_id=team_id)
-        )
+        items.append(_acquisition_item(player_id=add_player_id, action="ADD", team_id=team_id))
     if drop_player_id is not None:
-        items.append(
-            _acquisition_item(player_id=drop_player_id, action="DROP", from_team_id=team_id)
-        )
-    return {
+        items.append(_acquisition_item(player_id=drop_player_id, action="DROP", team_id=team_id))
+    body: dict[str, Any] = {
+        "isLeagueManager": False,
         "teamId": team_id,
         "type": "WAIVER" if waiver else "FREEAGENT",
         "memberId": member_id,
         "scoringPeriodId": scoring_period_id,
         "executionType": _exec_type(execute),
-        "bidAmount": bid_amount,
-        "isLeagueManager": False,
-        "isActingAsTeamOwner": False,
-        "isPending": not execute,
-        "skipTransactionCounter": False,
-        "subOrder": 0,
         "items": items,
     }
+    if waiver:
+        body["bidAmount"] = bid_amount  # FAAB; omitted for straight free-agent moves
+    return body
 
 
 def trade_transaction(

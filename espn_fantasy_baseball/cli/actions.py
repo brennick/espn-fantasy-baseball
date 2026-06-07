@@ -255,6 +255,31 @@ def _summarize_day(opt, index, starter_status, is_pitcher, sp, players, names, t
     }
 
 
+def _blocked_starts(
+    players, index, week, cap, quality_fn
+) -> tuple[dict[int, set[int]], int]:
+    """Enforce the weekly SP-start cap: keep the best ``cap`` probable starts,
+    block the rest. Returns ({scoring_period: {pitcher_ids_to_bench}}, total_starts).
+    """
+    from espn_fantasy_baseball.cli.probables import is_pitcher, starter_status
+
+    events = []  # (quality, pid, sp)
+    for p in players:
+        if not is_pitcher(p):
+            continue
+        for sp in week:
+            if starter_status(p, index, sp)["status"] == "PROBABLE":
+                events.append((quality_fn(p), p.id, sp))
+    total = len(events)
+    if cap is None or total <= cap:
+        return {}, total
+    events.sort(key=lambda e: -e[0])  # best quality kept
+    blocked: dict[int, set[int]] = {}
+    for _q, pid, sp in events[cap:]:
+        blocked.setdefault(sp, set()).add(pid)
+    return blocked, total
+
+
 def optimize_week(
     client: EspnFantasyBaseball,
     team_id: int,
@@ -267,24 +292,33 @@ def optimize_week(
     ESPN lineups carry forward (a day's lineup propagates to later days until
     they lock), so we thread each day's target lineup forward as the assumed
     starting state for the next day — otherwise the preview double-counts moves
-    that an earlier day already made.
+    that an earlier day already made. Respects the league's SP-start cap.
     """
     from espn_fantasy_baseball.cli import optimize as opt
+    from espn_fantasy_baseball.cli import stats
     from espn_fantasy_baseball.cli.probables import build_game_index, is_pitcher, starter_status
 
     current = current_scoring_period(client)
     start = start_period or (current + 1)
+    week = range(start, start + days)
     slot_counts = client.get_settings().settings.roster_settings.lineup_slot_counts or {}
     index = build_game_index(client)
+    cap = stats.start_cap(client)
+
+    roster_players, _, _, _ = _roster_state(client, team_id, start)
+    blocked, total_starts = _blocked_starts(
+        roster_players, index, week, cap, stats.pitcher_quality
+    )
 
     periods: list[dict[str, Any]] = []
     carried: dict[int, int] | None = None
-    for sp in range(start, start + days):
+    for sp in week:
         players, read_slot, quality, names = _roster_state(client, team_id, sp)
         current_slot = carried if carried is not None else read_slot
         target = opt.optimize_period(
             players, current_slot, slot_counts, index, sp,
             quality=lambda p, q=quality: q.get(p.id, 0.0),
+            exclude_from_start=blocked.get(sp, set()),
         )
         moves = opt.diff_moves(current_slot, target)
         per = _summarize_day(
@@ -293,7 +327,10 @@ def optimize_week(
         per["future"] = sp != current
         periods.append(per)
         carried = target  # propagate this day's lineup forward
-    return {"team_id": team_id, "start_period": start, "days": days, "periods": periods}
+    return {
+        "team_id": team_id, "start_period": start, "days": days,
+        "start_cap": cap, "projected_starts": total_starts, "periods": periods,
+    }
 
 
 def apply_optimization(
@@ -307,21 +344,28 @@ def apply_optimization(
 
     Because each applied day propagates forward, we recompute against fresh reads
     rather than a stale precomputed plan (which would hit "already in slot").
+    Respects the league's SP-start cap.
     """
     from espn_fantasy_baseball.cli import optimize as opt
+    from espn_fantasy_baseball.cli import stats
     from espn_fantasy_baseball.cli.probables import build_game_index
 
     current = current_scoring_period(client)
     start = start_period or (current + 1)
+    week = range(start, start + days)
     slot_counts = client.get_settings().settings.roster_settings.lineup_slot_counts or {}
     index = build_game_index(client)
+    cap = stats.start_cap(client)
+    roster_players, _, _, _ = _roster_state(client, team_id, start)
+    blocked, _ = _blocked_starts(roster_players, index, week, cap, stats.pitcher_quality)
 
     results = []
-    for sp in range(start, start + days):
+    for sp in week:
         players, current_slot, quality, _ = _roster_state(client, team_id, sp)
         target = opt.optimize_period(
             players, current_slot, slot_counts, index, sp,
             quality=lambda p, q=quality: q.get(p.id, 0.0),
+            exclude_from_start=blocked.get(sp, set()),
         )
         moves = opt.diff_moves(current_slot, target)
         if not moves:
@@ -333,6 +377,55 @@ def apply_optimization(
         except Exception as e:  # noqa: BLE001 — surface ESPN's message per day, keep going
             results.append({"scoring_period_id": sp, "status": "FAILED", "error": str(e)[-200:]})
     return results
+
+
+def streamers(
+    client: EspnFantasyBaseball,
+    *,
+    start_period: int | None = None,
+    days: int = 7,
+    limit: int = 120,
+) -> dict[str, Any]:
+    """Rank available free-agent SPs for the week by probable starts + real ERA.
+
+    Surfaces actual performance (ERA/WHIP/K) alongside start count and ownership,
+    so streaming picks are made on stats, not roster%.
+    """
+    from espn_fantasy_baseball.cli import stats
+    from espn_fantasy_baseball.cli.probables import build_game_index, starter_status
+
+    current = current_scoring_period(client)
+    start = start_period or (current + 1)
+    week = range(start, start + days)
+    index = build_game_index(client)
+    env = client.get_free_agents(limit=limit, slot_ids=[14])
+    players = env.model_extra.get("players") if env.model_extra else None
+    out: list[dict[str, Any]] = []
+    for item in players or []:
+        pdict = item.get("player") if isinstance(item, dict) else None
+        if not pdict:
+            continue
+        p = Player.model_validate(pdict)
+        starts = [
+            (sp, starter_status(p, index, sp)["opponent"])
+            for sp in week
+            if starter_status(p, index, sp)["status"] == "PROBABLE"
+        ]
+        if not starts:
+            continue
+        line = stats.pitcher_line(p) or {}
+        owned = (p.ownership or {}).get("percentOwned")
+        out.append({
+            "name": p.full_name, "team": team_abbr(p.pro_team_id), "player_id": p.id,
+            "n_starts": len(starts),
+            "start_days": [{"period": sp, "opp": opp} for sp, opp in starts],
+            "ERA": line.get("ERA"), "WHIP": line.get("WHIP"),
+            "K": line.get("K"), "IP": line.get("IP"),
+            "pct_owned": round(owned, 1) if owned is not None else None,
+        })
+    # most starts first, then best (lowest) ERA among arms with enough innings
+    out.sort(key=lambda r: (-r["n_starts"], r["ERA"] if r["ERA"] is not None else 99))
+    return {"start_period": start, "days": days, "candidates": out}
 
 
 def scoreboard(

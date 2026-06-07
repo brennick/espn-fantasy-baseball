@@ -156,13 +156,17 @@ def optimize_period(
     game_index: dict[int, dict[str, list[dict]]],
     scoring_period_id: int,
     quality: Callable[[Player], float] | None = None,
+    exclude_from_start: set[int] | None = None,
 ) -> dict[int, int]:
     """Compute the optimal {player_id: slot_id} for one scoring period.
 
     ``current_slot`` maps player_id -> their slot this period (used to keep IL
     players in place). ``players`` should exclude nothing; IL members are pinned.
+    ``exclude_from_start`` pitchers are forced to the bench this day — used to
+    enforce the weekly SP-start cap (a start would push you over the limit).
     """
     quality = quality or (lambda p: 0.0)
+    exclude_from_start = exclude_from_start or set()
 
     def plays(p: Player) -> bool:
         return starter_status(p, game_index, scoring_period_id)["plays"]
@@ -183,7 +187,8 @@ def optimize_period(
     incumbents = {pid for pid, slot in current_slot.items() if slot not in (BENCH, IL)}
 
     hitters = [p for p in active_pool if not is_pitcher(p)]
-    pitchers = [p for p in active_pool if is_pitcher(p)]
+    # capped-out pitchers are dropped from P-slot contention (fall through to bench)
+    pitchers = [p for p in active_pool if is_pitcher(p) and p.id not in exclude_from_start]
 
     hit_assign = _match_hitters(
         hitters, expand_hitting_slots(slot_counts), plays, quality, current_slot, incumbents

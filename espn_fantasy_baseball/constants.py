@@ -86,15 +86,26 @@ BATTING_STAT_LABELS: dict[int, str] = {
     25: "RPA", 27: "TB", 29: "SBR",
 }
 
+# Verified against live FLB response bodies (2026). Note stat 34 is OUTS
+# recorded — innings pitched is OUTS/3. The previously-shipped map had ERA/HR/ER
+# mislabeled; these are the corrected ids.
 PITCHING_STAT_LABELS: dict[int, str] = {
-    32: "GP", 33: "GS", 34: "IP", 35: "BF", 36: "P",
+    32: "GP", 33: "GS", 34: "OUTS", 35: "BF", 36: "P",
     37: "H", 38: "OBA", 39: "BB", 40: "IBB", 41: "WHIP",
-    42: "HB", 43: "OOB", 44: "PB", 45: "R", 46: "ER",
-    47: "HR", 48: "K", 49: "BB-K", 50: "WP", 51: "BLK",
-    52: "PO", 53: "W", 54: "L", 55: "WPCT", 56: "SV",
-    57: "BS", 58: "SVO", 59: "HLD", 60: "ERA", 62: "CG",
-    63: "QS", 64: "NH", 66: "SHO", 74: "CG", 82: "PITCH_PER_IP",
+    42: "HBP", 45: "ER", 46: "HR", 47: "ERA", 48: "K",
+    53: "W", 54: "L", 55: "WPCT", 56: "SV", 57: "SVO",
+    58: "BS", 59: "HLD", 63: "QS", 82: "K/BB",
 }
+
+# Stat ids needed to compute a pitcher's headline line.
+STAT_OUTS = 34
+STAT_WHIP = 41
+STAT_ER = 45
+STAT_ERA = 47
+STAT_K = 48
+STAT_W = 53
+STAT_QS = 63
+STAT_GS = 33  # games started — what the SP-start cap limits
 
 STAT_LABELS: dict[int, str] = {**BATTING_STAT_LABELS, **PITCHING_STAT_LABELS}
 

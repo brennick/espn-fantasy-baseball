@@ -33,8 +33,11 @@ def test_free_agent_add_and_drop():
         add_player_id=1, drop_player_id=2,
     )
     assert body["type"] == "FREEAGENT"
-    actions_by_player = {i["playerId"]: i["type"] for i in body["items"]}
-    assert actions_by_player == {1: "ADD", 2: "DROP"}
+    items = {i["playerId"]: i for i in body["items"]}
+    # verified live: ADD carries only toTeamId, DROP only fromTeamId
+    assert items[1]["type"] == "ADD" and items[1]["toTeamId"] == 4 and "fromTeamId" not in items[1]
+    assert items[2]["type"] == "DROP" and items[2]["fromTeamId"] == 4 and "toTeamId" not in items[2]
+    assert "bidAmount" not in body  # omitted for straight free-agent moves
 
 
 def test_waiver_sets_type_and_bid():

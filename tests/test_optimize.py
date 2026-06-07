@@ -79,6 +79,24 @@ def test_diff_moves_only_real_changes():
     assert opt.diff_moves({1: 2}, {1: 2}) == []
 
 
+def test_exclude_from_start_benches_capped_pitcher():
+    # two probable SPs, one P slot; excluding the better one forces it to bench
+    sp1 = Player(id=1, eligible_slots=[13, 14], pro_team_id=1)
+    sp1.starter_status_by_pro_game = {"100": "PROBABLE"}
+    sp2 = Player(id=2, eligible_slots=[13, 14], pro_team_id=2)
+    sp2.starter_status_by_pro_game = {"200": "PROBABLE"}
+    index = {
+        1: {"10": [{"id": 100, "homeProTeamId": 1, "awayProTeamId": 9}]},
+        2: {"10": [{"id": 200, "homeProTeamId": 2, "awayProTeamId": 9}]},
+    }
+    current = {1: 13, 2: 16}
+    target = opt.optimize_period(
+        [sp1, sp2], current, {"13": 1, "16": 4}, index, 10, exclude_from_start={1}
+    )
+    assert target[1] == opt.BENCH   # capped out
+    assert target[2] == opt.P_SLOT  # the other probable starts
+
+
 def test_il_players_pinned():
     il_player = _p(1, [13, 14, 17], team=1)
     current = {1: 17}

@@ -161,6 +161,25 @@ def cmd_roster(args: argparse.Namespace, cfg: config.Config) -> int:
     return 0
 
 
+def cmd_streamers(args: argparse.Namespace, cfg: config.Config) -> int:
+    with _client(cfg) as c:
+        data = actions.streamers(c, start_period=args.period, days=args.days, limit=args.limit)
+    if args.json:
+        render.echo(render.as_json(data))
+        return 0
+    rows = []
+    for r in data["candidates"][:args.top]:
+        days = " ".join(f"SP{d['period']}{d['opp']}" for d in r["start_days"])
+        rows.append([r["name"], r["team"], r["n_starts"], r["ERA"], r["WHIP"],
+                     r["K"], r["pct_owned"], days])
+    render.echo(render.heading(
+        f"Free-agent streamers — {data['days']}d from SP{data['start_period']} "
+        f"(by starts, then ERA)"))
+    render.echo(render.table(
+        ["pitcher", "tm", "GS", "ERA", "WHIP", "K", "%own", "start days"], rows))
+    return 0
+
+
 def cmd_probables(args: argparse.Namespace, cfg: config.Config) -> int:
     team_id = args.team if args.team is not None else config.require_team(cfg)
     with _client(cfg) as c:
@@ -210,7 +229,14 @@ def cmd_optimize(args: argparse.Namespace, cfg: config.Config) -> int:
             if per["probable_sp_started"]:
                 extra += f"; probable SPs: {', '.join(per['probable_sp_started'])}"
             render.echo(extra)
-        render.echo(f"\nTotal: {total_moves} moves across {len(plan['periods'])} days.")
+        cap = plan.get("start_cap")
+        ps = plan.get("projected_starts")
+        if cap is not None:
+            room = cap - ps
+            note = (f"using best {cap} (capped)" if room < 0
+                    else f"{room} start(s) of cap room left")
+            render.echo(f"\nSP starts: {ps} projected / {cap} cap — {note}")
+        render.echo(f"Total: {total_moves} moves across {len(plan['periods'])} days.")
         if not args.apply:
             render.echo("(dry-run — re-run with --apply to execute)")
             return 0
@@ -513,6 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
     opp.add_argument("--period", type=int, help="start scoring period (default: tomorrow)")
     opp.add_argument("--apply", action="store_true", help="execute the moves (default: dry-run)")
     opp.add_argument("--yes", action="store_true", help="skip confirmation when applying")
+
+    stp = add("streamers", cmd_streamers, "rank free-agent SPs by starts + ERA for the week")
+    stp.add_argument("--days", type=int, default=7, help="window length (default 7)")
+    stp.add_argument("--period", type=int, help="start scoring period (default: tomorrow)")
+    stp.add_argument("--limit", type=int, default=120, help="free-agent scan size")
+    stp.add_argument("--top", type=int, default=15, help="how many to show")
 
     pbp = add("probables", cmd_probables, "probable starting pitchers for a period")
     pbp.add_argument("--period", type=int, help="scoring period id (default: current)")
