@@ -134,7 +134,10 @@ def test_pro_team_schedules():
 def test_constants_resolve_stat():
     assert resolve_stat(5) == "HR"
     assert resolve_stat("5") == "HR"
-    assert resolve_stat(34) == "IP"
+    # corrected, verified-against-live pitching ids: 34 is outs (IP=outs/3), 47 is ERA
+    assert resolve_stat(34) == "OUTS"
+    assert resolve_stat(47) == "ERA"
+    assert resolve_stat(48) == "K"
     assert resolve_stat(99999) is None
     assert resolve_stat("not_a_number") is None
 

@@ -14,6 +14,10 @@ dependencies = [
     "pydantic>=2.6",
 ]
 
+[project.scripts]
+fb = "espn_fantasy_baseball.cli.main:main"
+espn-fantasy = "espn_fantasy_baseball.cli.main:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",

@@ -93,7 +93,7 @@ class FantasyFilter(BaseModel):
         return self.model_dump_json(by_alias=True, exclude_none=True)
 
     @classmethod
-    def for_player_ids(cls, player_ids: list[int]) -> "FantasyFilter":
+    def for_player_ids(cls, player_ids: list[int]) -> FantasyFilter:
         """Convenience: filter a player lookup to a specific set of IDs."""
         return cls(
             players=PlayersFilter(
@@ -109,7 +109,7 @@ class FantasyFilter(BaseModel):
         limit: int = 50,
         offset: int = 0,
         slot_ids: list[int] | None = None,
-    ) -> "FantasyFilter":
+    ) -> FantasyFilter:
         """Build a filter for a free-agent / waivers browse.
 
         ESPN requires both a sortPercOwned and sortDraftRanks spec in the filter
