@@ -14,6 +14,12 @@ AI agent driving a user's fantasy team, read this first.
   function takes a client and returns plain data (no printing). An MCP server
   should wrap these, not the CLI. This is the seam to build new front-ends on.
 - `espn_fantasy_baseball/cli/main.py` — argparse + rendering only.
+- `espn_fantasy_baseball/cli/probables.py` — probable-starter resolution (the
+  app's "P" badge), pitcher detection, value tiers.
+- `espn_fantasy_baseball/cli/optimize.py` — daily lineup solver (bipartite hitter
+  matching, pitcher tiers, incumbency, SP-start-cap exclusion).
+- `espn_fantasy_baseball/cli/stats.py` — pitcher stat lines, quality score, and
+  `start_cap()` (reads the league's GS limit from settings).
 
 ## How to drive it from the shell
 
@@ -40,24 +46,26 @@ fb player "Tarik Skubal" --json
 5. **The HTTP 2xx response is not proof.** After a write, verify by re-reading:
    `fb roster` (lineup/add/drop) or `fb transactions` (pending claims/trades).
 
-## ⚠️ Writes are not yet verified against live ESPN traffic
+## Write verification status
 
-The captured HAR this SDK was built from contained only reads. The write payload
-shapes in `writes.py` follow ESPN's documented web-app protocol but have not been
-confirmed end-to-end. Until they are:
+Confirmed live: **lineup** (`ROSTER` today, `FUTURE_ROSTER` for other days) and
+**free-agent add/drop** (`FREEAGENT`). Not yet exercised: **`WAIVER`** and
+**`TRADE_PROPOSAL`** (built to the same protocol).
 
-- Treat the first real write of each type as a verification step.
-- If ESPN returns HTTP 400 with an empty body, the payload shape is wrong — the
-  error message includes the exact body that was sent. Capture a real move
-  (`scripts/inspect_writes.py`) and reconcile `writes.py` against it.
+When working an unverified type, treat the first real call as verification. ESPN
+rejects a bad shape with a clear JSON message (e.g. `Invalid Input`, or a 409 with
+a specific reason) and **mutates nothing on failure**, so it's safe to probe. The
+client's error includes the exact body sent. Capture a real move with
+`scripts/inspect_writes.py` and reconcile `writes.py` against it.
 
 ## Common multi-step flows
 
 - **"Who should I start today?"** → `fb roster --json` + `fb player <id> --json`
   for the bench candidates; recommend moves; apply with `fb move <player> <slot>
   --dry-run`, then `--yes` after approval.
-- **"Stream a starter."** → `fb freeagents --pos SP --json`, pick one, then
-  `fb add <player> --drop <benchplayer> --dry-run`.
+- **"Who should I stream?"** → `fb streamers --json` (ranks free-agent SPs by
+  starts-this-week then real ERA/WHIP). Check the SP-start cap first — a pickup
+  only helps if you have cap room (`fb optimize` reports projected vs cap).
 - **"Optimize my week."** → `fb optimize --days 7` (preview), then `--apply`.
 
 ## ESPN lineup quirks worth knowing
@@ -68,6 +76,18 @@ confirmed end-to-end. Until they are:
   future moves will hit `TRAN_ROSTER_SAME_SLOT`.
 - **Future days need `FUTURE_ROSTER`**, the current day needs `ROSTER` (see
   `writes.lineup_transaction(future=…)`).
+- **Add/drop items are one-sided:** `ADD` carries only `toTeamId`, `DROP` only
+  `fromTeamId`. Including both (or a zero) → `Invalid Input`. `bidAmount` is for
+  `WAIVER` only.
+- **Reads lag writes.** After a write, `lm-api-reads` roster-composition reads can
+  return stale data for minutes (CDN). Confirm via `get_transactions` (status
+  `EXECUTED`) — the HTTP 2xx response and a stale roster read are not proof.
+- **SP-start cap** lives in `roster_settings.lineupSlotStatLimits` (statId 33 = GS)
+  as a per-day rate; weekly cap = `limitValue × 7`. `stats.start_cap()` reads it;
+  the optimizer keeps the best `cap` starts (by ERA) and benches the rest.
 - **Pitcher detection:** use `eligible_slots & {13,14,15}`, NOT
-  `default_position_id` (unreliable in FLB). For player *quality*, use
-  `ownership.percentOwned`, NOT `applied_stat_total` (noisy on future reads).
+  `default_position_id` (unreliable in FLB — id 9 is an outfielder). For *quality*
+  use `ownership.percentOwned` for the slot-fill tiebreak and `stats.pitcher_line`
+  (ERA/WHIP/K) for real performance — `applied_stat_total` is noisy on future reads.
+- **Stat IDs:** the corrected pitching ids are in `constants.py` (ERA=47, OUTS=34
+  → IP=outs/3, ER=45, K=48, QS=63, WHIP=41, GS=33). Older references mislabel these.

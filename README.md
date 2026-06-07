@@ -5,9 +5,12 @@ Typed Python SDK **and `fb` CLI** for the ESPN Fantasy Baseball API.
 Lightweight (two runtime deps: `httpx`, `pydantic`) and built from actual traffic
 captured against ESPN's web app — models reflect what the server returns, not
 what docs claim. `extra='allow'` on every model means unknown fields survive
-when ESPN changes the API. The read SDK is the verified core; write actions
-(lineup / add / drop / waiver / trade) are implemented to ESPN's web-app protocol
-but should be validated on first use (see [Write actions](#write-actions)).
+when ESPN changes the API.
+
+Reads are the verified core. Lineup changes (including future days) and free-agent
+add/drops have been **confirmed against live traffic**; waiver claims and trade
+proposals are built to the same protocol but not yet exercised end-to-end (see
+[Write actions](#write-actions)).
 
 ## Install
 
@@ -37,15 +40,21 @@ fb probables                       # your pitchers' start status this period
 fb probables --period 76 --free-agents   # + available streamers to pick up
 fb roster --starts                 # roster with a P?/opp column for pitchers
 
+# rank free-agent SPs to stream, by starts-this-week then real ERA/WHIP:
+fb streamers --days 7              # two-start arms first, with ERA/WHIP/K
+
 # optimize your lineup for the days ahead (dry-run by default):
 fb optimize --days 7               # preview the week's moves
 fb optimize --days 7 --apply       # set every day's optimal lineup
 ```
 
-The optimizer maximizes the number of *playing* starters each day (a player whose
-team is off scores 0) and puts probable starting pitchers in the P slots, without
-churning equivalent players. It applies day-by-day because ESPN lineups carry
-forward; it's idempotent (re-running an already-optimal week makes no changes).
+The optimizer each day maximizes the number of *playing* starters (a player whose
+team is off scores 0) and fills the pitching slots by expected value —
+**probable starter > live reliever > a starter who isn't pitching that day** —
+without churning equivalent players. It is **cap-aware**: it reads the league's
+starting-pitcher start limit from settings and, when you'd exceed it, keeps your
+best starts (by ERA) and benches the rest. It applies day-by-day because ESPN
+lineups carry forward, and is idempotent (re-running an optimal week is a no-op).
 
 Every read command accepts `--json` for machine-readable output. Credentials
 also come from `ESPN_LEAGUE_ID` / `ESPN_SEASON_ID` / `ESPN_TEAM_ID` /
@@ -70,8 +79,21 @@ fb move "Skubal" SP --yes
 ```
 
 Ambiguous player names **fail loud** with a candidate list rather than guessing.
-The write payload shapes are not yet confirmed against live ESPN traffic — see
-`AGENTS.md` and `scripts/inspect_writes.py` to validate them on a real move.
+
+Verification status of the write payloads:
+
+| Action | Transaction type | Verified live? |
+|---|---|---|
+| Set today's lineup | `ROSTER` | ✅ |
+| Set a future day's lineup | `FUTURE_ROSTER` | ✅ |
+| Add / drop a free agent | `FREEAGENT` | ✅ |
+| Waiver claim (FAAB) | `WAIVER` | ⚠️ built, not yet exercised |
+| Propose a trade | `TRADE_PROPOSAL` | ⚠️ built, not yet exercised |
+
+To validate an unverified type, perform it once in the web app with DevTools open,
+export a HAR, and run `python scripts/inspect_writes.py capture.har` to compare the
+real request body against what `writes.py` produces. ESPN rejects a bad shape with
+a clear JSON message (e.g. `Invalid Input`), so nothing mutates on a failed call.
 
 ## SDK quick start
 
@@ -121,6 +143,19 @@ with EspnFantasyBaseball(
 | `get_mlb_games(date_yyyymmdd)` | MLB games on a date |
 | `get_league_raw(views=[...])` | escape hatch: any view combination |
 
+Write methods (need auth; mutate your team):
+
+| Method | Does |
+|---|---|
+| `set_lineup(team_id, moves, scoring_period_id, future=)` | move players between slots (`future=True` for a non-current day) |
+| `add_drop(team_id, scoring_period_id, add_player_id=, drop_player_id=, waiver=, bid_amount=)` | add and/or drop a player |
+| `propose_trade(from_team_id, to_team_id, send_player_ids, receive_player_ids, ...)` | propose a trade |
+
+Higher-level helpers (CLI/MCP-ready) live in `espn_fantasy_baseball.cli.actions`
+(roster, standings, probables, streamers, `optimize_week`/`apply_optimization`),
+with probable-starter and optimization logic in `cli/probables.py`, `cli/optimize.py`,
+and `cli/stats.py`.
+
 ## Running tests
 
 Tests that assert on real response shape require HAR fixtures in
@@ -144,13 +179,17 @@ pytest                  # runs all; fixture-dependent tests skip if absent
 
 ## Status
 
-Alpha. Every listed method was exercised against a live private league and
-parsed through the typed models successfully, with the following caveats:
+Alpha, but exercised hard against a live private league: all reads, lineup writes
+(current + future day), and free-agent add/drops have run end-to-end. Caveats:
 
-- `get_transactions` was not triggered during the capture session — the code
-  path exists but hasn't been verified end-to-end.
-- `get_player_news` response bodies were not captured; the `NewsItem` model
-  is best-effort and relies on `extra='allow'` for unknown fields.
+- `WAIVER` and `TRADE_PROPOSAL` writes are built but not yet run live.
+- `get_player_news` response bodies were not captured; the `NewsItem` model is
+  best-effort and relies on `extra='allow'`.
+- After a write, `lm-api-reads` roster reads can lag a few minutes (CDN cache);
+  the `get_transactions` `EXECUTED` status is the authoritative confirmation.
+- ESPN's `defaultPositionId` is unreliable in baseball (pitcher detection uses
+  lineup eligibility instead), and some stat IDs in older docs are wrong — the
+  ones in `constants.py` are corrected against live data.
 
 ## License
 
