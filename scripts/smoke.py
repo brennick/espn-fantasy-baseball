@@ -102,9 +102,9 @@ def main() -> int:
                 first_team_id = teams[0].id
                 for t in teams[:3]:
                     rec = t.record.overall if t.record and t.record.overall else None
-                    w = rec.wins if rec else None
-                    l = rec.losses if rec else None
-                    print(f"     team={t.id:>3} {t.name!r:<30} {w}-{l} pts={t.points}")
+                    wins = rec.wins if rec else None
+                    losses = rec.losses if rec else None
+                    print(f"     team={t.id:>3} {t.name!r:<30} {wins}-{losses} pts={t.points}")
         except Exception as e:
             fail("get_teams", e)
 

@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 import httpx
 
+from espn_fantasy_baseball import writes
 from espn_fantasy_baseball.filters import FantasyFilter
 from espn_fantasy_baseball.models import (
     LeagueEnvelope,
@@ -48,6 +49,7 @@ class EspnFantasyBaseball:
     """
 
     LM_READS = "https://lm-api-reads.fantasy.espn.com"
+    LM_WRITES = "https://lm-api-writes.fantasy.espn.com"
     SITE_API = "https://site.api.espn.com"
 
     def __init__(
@@ -63,8 +65,9 @@ class EspnFantasyBaseball:
         self.league_id = league_id
         self.season_id = season_id
         cookies: dict[str, str] = {}
-        if swid:
-            cookies["SWID"] = swid if swid.startswith("{") else "{" + swid + "}"
+        self.swid = (swid if swid.startswith("{") else "{" + swid + "}") if swid else None
+        if self.swid:
+            cookies["SWID"] = self.swid
         if espn_s2:
             cookies["espn_s2"] = espn_s2
         self._client = httpx.Client(
@@ -83,7 +86,7 @@ class EspnFantasyBaseball:
     def close(self) -> None:
         self._client.close()
 
-    def __enter__(self) -> "EspnFantasyBaseball":
+    def __enter__(self) -> EspnFantasyBaseball:
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -325,3 +328,97 @@ class EspnFantasyBaseball:
         )
         resp.raise_for_status()
         return resp.json()
+
+    # ------------------------------------------------------------------ #
+    # Write operations (require auth) — POST to the writes host
+    # ------------------------------------------------------------------ #
+
+    def _post_transaction(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST a transaction body to the league transactions endpoint.
+
+        Requires SWID + espn_s2 auth. Raises on any non-2xx with the response
+        body included (ESPN often replies 400 with an empty body on a bad shape).
+        """
+        if not self.swid:
+            raise RuntimeError("write operations require swid + espn_s2 credentials")
+        url = f"{self.LM_WRITES}{self._league_path()}/transactions/"
+        resp = self._client.post(url, json=body, headers={"Content-Type": "application/json"})
+        if resp.status_code >= 400:
+            detail = resp.text[:500] if resp.text else "<empty body>"
+            raise httpx.HTTPStatusError(
+                f"{resp.status_code} {resp.reason_phrase} for {resp.request.url}\n"
+                f"request body: {body}\nresponse body: {detail}",
+                request=resp.request,
+                response=resp,
+            )
+        return resp.json() if resp.text else {}
+
+    def set_lineup(
+        self,
+        team_id: int,
+        moves: list[tuple[int, int, int]],
+        *,
+        scoring_period_id: int,
+        execute: bool = True,
+        future: bool = False,
+    ) -> dict[str, Any]:
+        """Apply lineup moves: list of (player_id, from_slot_id, to_slot_id).
+
+        Set ``future=True`` when ``scoring_period_id`` is not the current period
+        (ESPN requires the ``FUTURE_ROSTER`` transaction type for those).
+        """
+        body = writes.lineup_transaction(
+            team_id=team_id,
+            scoring_period_id=scoring_period_id,
+            moves=moves,
+            member_id=self.swid or "",
+            execute=execute,
+            future=future,
+        )
+        return self._post_transaction(body)
+
+    def add_drop(
+        self,
+        team_id: int,
+        *,
+        scoring_period_id: int,
+        add_player_id: int | None = None,
+        drop_player_id: int | None = None,
+        bid_amount: int = 0,
+        waiver: bool = False,
+        execute: bool = True,
+    ) -> dict[str, Any]:
+        """Add and/or drop a player (free agent or waiver claim)."""
+        body = writes.free_agent_transaction(
+            team_id=team_id,
+            scoring_period_id=scoring_period_id,
+            member_id=self.swid or "",
+            add_player_id=add_player_id,
+            drop_player_id=drop_player_id,
+            bid_amount=bid_amount,
+            waiver=waiver,
+            execute=execute,
+        )
+        return self._post_transaction(body)
+
+    def propose_trade(
+        self,
+        *,
+        from_team_id: int,
+        to_team_id: int,
+        scoring_period_id: int,
+        send_player_ids: list[int],
+        receive_player_ids: list[int],
+        execute: bool = False,
+    ) -> dict[str, Any]:
+        """Propose a trade with another team."""
+        body = writes.trade_transaction(
+            from_team_id=from_team_id,
+            to_team_id=to_team_id,
+            member_id=self.swid or "",
+            scoring_period_id=scoring_period_id,
+            send_player_ids=send_player_ids,
+            receive_player_ids=receive_player_ids,
+            execute=execute,
+        )
+        return self._post_transaction(body)
