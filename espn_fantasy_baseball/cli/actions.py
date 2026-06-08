@@ -213,16 +213,22 @@ def _roster_state(client: EspnFantasyBaseball, team_id: int, sp: int):
     current_slot: dict[int, int] = {}
     quality: dict[int, float] = {}
     names: dict[int, str] = {}
+    from espn_fantasy_baseball.cli import stats
     for e in (team.roster.entries if team and team.roster and team.roster.entries else []):
         p = entry_player(e)
         if not p or p.id is None:
             continue
         players.append(p)
         current_slot[p.id] = e.lineup_slot_id
-        # percentOwned is the reliable quality proxy; applied_stat_total is noisy
-        # on future-day reads (it's that single day's projection, ~0 for many).
-        own = (p.ownership or {}).get("percentOwned")
-        quality[p.id] = float(own) if own is not None else 0.0
+        # Quality = projected season fantasy points (forward-looking value), then
+        # season points, then ownership. This drives start/sit value, not roster%.
+        q = stats.fantasy_points(p, projected=True)
+        if q is None:
+            q = stats.fantasy_points(p)
+        if q is None:
+            own = (p.ownership or {}).get("percentOwned")
+            q = float(own) if own is not None else 0.0
+        quality[p.id] = float(q)
         names[p.id] = p.full_name or str(p.id)
     return players, current_slot, quality, names
 
@@ -428,6 +434,69 @@ def streamers(
     return {"start_period": start, "days": days, "candidates": out}
 
 
+def analyze_trade(
+    client: EspnFantasyBaseball, *, send: list[str], receive: list[str]
+) -> dict[str, Any]:
+    """Evaluate a proposed trade by projected (and season) fantasy points.
+
+    ``send`` / ``receive`` are player ids or names. Returns per-player value lines,
+    side totals, the delta from your perspective, and a verdict.
+    """
+    from espn_fantasy_baseball.cli import stats
+    from espn_fantasy_baseball.cli.probables import is_pitcher
+    from espn_fantasy_baseball.filters import FantasyFilter
+
+    resolved: dict[str, tuple[int, str]] = {}
+    unresolved: list[str] = []
+    for q in [*send, *receive]:
+        res = resolve_player(client, q)
+        if res.found:
+            resolved[q] = (res.player_id, res.name)
+        else:
+            unresolved.append(q)
+
+    ids = [pid for pid, _ in resolved.values()]
+    by_id: dict[int, Player] = {}
+    if ids:
+        env = client.get_players(filter=FantasyFilter.for_player_ids(ids))
+        section = env.model_extra.get("players") if env.model_extra else None
+        for item in section or []:
+            pl = item.get("player") if isinstance(item, dict) else None
+            if pl:
+                p = Player.model_validate(pl)
+                by_id[p.id] = p
+
+    def line(query: str) -> dict[str, Any]:
+        pid, name = resolved[query]
+        p = by_id.get(pid)
+        proj = stats.fantasy_points(p, projected=True) if p else None
+        season = stats.fantasy_points(p) if p else None
+        return {
+            "name": name, "player_id": pid,
+            "kind": "P" if (p and is_pitcher(p)) else "H",
+            "team": team_abbr(p.pro_team_id) if p else "?",
+            "proj_fpts": round(proj, 1) if proj is not None else None,
+            "season_fpts": round(season, 1) if season is not None else None,
+        }
+
+    send_lines = [line(q) for q in send if q in resolved]
+    recv_lines = [line(q) for q in receive if q in resolved]
+    send_proj = sum(x["proj_fpts"] or 0 for x in send_lines)
+    recv_proj = sum(x["proj_fpts"] or 0 for x in recv_lines)
+    delta = round(recv_proj - send_proj, 1)
+    if abs(delta) < 15:
+        verdict = "roughly even"
+    elif delta > 0:
+        verdict = f"you gain ~{delta} projected pts"
+    else:
+        verdict = f"you give up ~{abs(delta)} projected pts"
+    return {
+        "send": send_lines, "receive": recv_lines,
+        "send_proj_total": round(send_proj, 1), "receive_proj_total": round(recv_proj, 1),
+        "delta": delta, "verdict": verdict, "unresolved": unresolved,
+    }
+
+
 def matchup(
     client: EspnFantasyBaseball, team_id: int, *, matchup_period_id: int | None = None
 ) -> dict[str, Any]:
@@ -473,6 +542,83 @@ def matchup(
         "leading": my_pts >= opp_pts,
         "status": result,
         "daily": daily,
+    }
+
+
+def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str, Any]:
+    """Monte-Carlo playoff probabilities from each team's weekly scoring history.
+
+    Builds a Normal(mean, std) weekly-score model per team from completed
+    matchups, simulates every remaining matchup ``sims`` times, ranks each
+    simulated season by win pct (points-for tiebreak), and counts how often each
+    team lands in a playoff seed.
+    """
+    import random
+    import statistics
+
+    settings = client.get_settings()
+    playoff_n = settings.settings.schedule_settings.playoff_team_count or 6
+    cur = settings.status.current_matchup_period or 1
+    names = _team_names(client)
+
+    teams: dict[int, dict[str, Any]] = {}
+    for t in client.get_standings().teams or []:
+        rec = t.record.overall
+        teams[t.id] = {
+            "name": names.get(t.id, f"Team {t.id}"),
+            "wins": rec.wins or 0 if rec else 0,
+            "losses": rec.losses or 0 if rec else 0,
+            "ties": rec.ties or 0 if rec else 0,
+            "pf": (rec.points_for or 0.0) if rec else 0.0,
+            "scores": [],
+        }
+
+    remaining: list[tuple[int, int]] = []
+    for m in client.get_schedule().schedule or []:
+        h, a = m.home, m.away
+        if not (h and a and h.team_id in teams and a.team_id in teams):
+            continue
+        if m.winner in ("HOME", "AWAY", "TIE"):
+            if h.total_points is not None:
+                teams[h.team_id]["scores"].append(h.total_points)
+            if a.total_points is not None:
+                teams[a.team_id]["scores"].append(a.total_points)
+        elif (m.matchup_period_id or 0) > cur:
+            remaining.append((h.team_id, a.team_id))
+
+    for t in teams.values():
+        s = t["scores"]
+        t["mean"] = statistics.mean(s) if s else 0.0
+        t["std"] = statistics.pstdev(s) if len(s) > 1 else max(1.0, t["mean"] * 0.15)
+        t["base"] = t["wins"] + 0.5 * t["ties"]  # effective wins (win pct numerator)
+
+    made = dict.fromkeys(teams, 0)
+    ids = list(teams)
+    for _ in range(sims):
+        w = {tid: teams[tid]["base"] for tid in ids}
+        pf = {tid: teams[tid]["pf"] for tid in ids}
+        for hid, aid in remaining:
+            hs = random.gauss(teams[hid]["mean"], teams[hid]["std"])
+            as_ = random.gauss(teams[aid]["mean"], teams[aid]["std"])
+            pf[hid] += hs
+            pf[aid] += as_
+            w[hid if hs >= as_ else aid] += 1
+        order = sorted(ids, key=lambda tid: (w[tid], pf[tid]), reverse=True)
+        for tid in order[:playoff_n]:
+            made[tid] += 1
+
+    rows = []
+    for tid, t in teams.items():
+        rec = f"{t['wins']}-{t['losses']}" + (f"-{t['ties']}" if t["ties"] else "")
+        rows.append({
+            "team": t["name"], "record": rec,
+            "avg_pts": round(t["mean"], 1),
+            "playoff_pct": round(100 * made[tid] / sims, 1),
+        })
+    rows.sort(key=lambda r: -r["playoff_pct"])
+    return {
+        "sims": sims, "playoff_spots": playoff_n,
+        "remaining_matchups": len(remaining), "teams": rows,
     }
 
 

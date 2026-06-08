@@ -281,6 +281,43 @@ def cmd_matchup(args: argparse.Namespace, cfg: config.Config) -> int:
     return 0
 
 
+def cmd_trade_eval(args: argparse.Namespace, cfg: config.Config) -> int:
+    with _client(cfg) as c:
+        data = actions.analyze_trade(c, send=args.send, receive=args.receive)
+    if args.json:
+        render.echo(render.as_json(data))
+        return 0
+    for unr in data["unresolved"]:
+        render.warn(f"could not resolve {unr!r} — skipped")
+
+    def side(label, lines, total):
+        render.echo(render.heading(label))
+        render.echo(render.table(
+            ["player", "tm", "pos", "proj FPTS", "season FPTS"],
+            [[x["name"], x["team"], x["kind"], x["proj_fpts"], x["season_fpts"]] for x in lines]))
+        render.echo(f"  projected total: {total}")
+
+    side("You send", data["send"], data["send_proj_total"])
+    side("You receive", data["receive"], data["receive_proj_total"])
+    render.echo(f"\nVerdict: {data['verdict']}  (Δ {data['delta']:+} projected pts)")
+    return 0
+
+
+def cmd_playoff_odds(args: argparse.Namespace, cfg: config.Config) -> int:
+    with _client(cfg) as c:
+        data = actions.playoff_odds(c, sims=args.sims)
+    if args.json:
+        render.echo(render.as_json(data))
+        return 0
+    render.echo(render.heading(
+        f"Playoff odds — top {data['playoff_spots']} make it, "
+        f"{data['remaining_matchups']} matchups left, {data['sims']} sims"))
+    render.echo(render.table(
+        ["team", "record", "avg pts", "playoff %"],
+        [[t["team"], t["record"], t["avg_pts"], f"{t['playoff_pct']}%"] for t in data["teams"]]))
+    return 0
+
+
 def cmd_injuries(args: argparse.Namespace, cfg: config.Config) -> int:
     team_id = args.team if args.team is not None else config.require_team(cfg)
     with _client(cfg) as c:
@@ -604,6 +641,13 @@ def build_parser() -> argparse.ArgumentParser:
     mup.add_argument("--matchup-period", type=int, help="matchup period (default: current)")
 
     add("injuries", cmd_injuries, "rostered players who are hurt / IL / day-to-day")
+
+    tep = add("trade-eval", cmd_trade_eval, "evaluate a proposed trade by projected value")
+    tep.add_argument("--send", nargs="+", default=[], help="players you'd give up (id or name)")
+    tep.add_argument("--receive", nargs="+", default=[], help="players you'd get (id or name)")
+
+    pop = add("playoff-odds", cmd_playoff_odds, "Monte-Carlo playoff probabilities")
+    pop.add_argument("--sims", type=int, default=10000, help="simulations (default 10000)")
 
     add("schedule", cmd_schedule, "full league schedule")
 

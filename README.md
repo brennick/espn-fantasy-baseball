@@ -48,15 +48,23 @@ fb streamers --days 7              # two-start arms first, with ERA/WHIP/K
 # optimize your lineup for the days ahead (dry-run by default):
 fb optimize --days 7               # preview the week's moves
 fb optimize --days 7 --apply       # set every day's optimal lineup
+
+# analysis:
+fb trade-eval --send "Jackson Holliday" --receive "Otto Lopez"  # value comparison
+fb playoff-odds --sims 10000       # Monte-Carlo playoff probabilities
 ```
 
 The optimizer each day maximizes the number of *playing* starters (a player whose
 team is off scores 0) and fills the pitching slots by expected value —
 **probable starter > live reliever > a starter who isn't pitching that day** —
-without churning equivalent players. It is **cap-aware**: it reads the league's
-starting-pitcher start limit from settings and, when you'd exceed it, keeps your
-best starts (by ERA) and benches the rest. It applies day-by-day because ESPN
-lineups carry forward, and is idempotent (re-running an optimal week is a no-op).
+ranking by **projected fantasy points**, without churning equivalent players. It
+is **cap-aware**: it reads the league's starting-pitcher start limit from settings
+and, when you'd exceed it, keeps your best starts (by ERA) and benches the rest. It
+applies day-by-day because ESPN lineups carry forward, and is idempotent.
+
+`trade-eval` compares the projected (and season) fantasy points of each side and
+gives a verdict. `playoff-odds` builds a per-team weekly-score model from completed
+matchups and simulates every remaining matchup to estimate playoff probability.
 
 Every read command accepts `--json` for machine-readable output. Credentials
 also come from `ESPN_LEAGUE_ID` / `ESPN_SEASON_ID` / `ESPN_TEAM_ID` /
