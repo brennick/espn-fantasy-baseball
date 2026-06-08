@@ -723,21 +723,27 @@ def free_agents(
     out: list[dict[str, Any]] = []
     if not isinstance(players, list):
         return out
+    from espn_fantasy_baseball.cli import stats
+    from espn_fantasy_baseball.cli.probables import is_pitcher
     for item in players:
         pl = item.get("player", {}) if isinstance(item, dict) else {}
-        owned = pl.get("ownership", {}) or {}
+        p = Player.model_validate(pl)
+        owned = (p.ownership or {}).get("percentOwned")
         out.append(
             {
-                "id": pl.get("id"),
-                "name": pl.get("fullName"),
-                "team": team_abbr(pl.get("proTeamId")),
-                "pos": pl.get("defaultPositionId"),
-                "pct_owned": round(owned.get("percentOwned", 0), 1)
-                if owned.get("percentOwned") is not None
-                else None,
+                "id": p.id,
+                "name": p.full_name,
+                "team": team_abbr(p.pro_team_id),
+                "pos": "P" if is_pitcher(p) else "H",
+                # league-scored fantasy points — the value metric, not ownership
+                "proj_fpts": round(stats.fantasy_points(p, projected=True) or 0, 0),
+                "season_fpts": round(stats.fantasy_points(p) or 0, 0),
+                "pct_owned": round(owned, 1) if owned is not None else None,
                 "status": item.get("status") if isinstance(item, dict) else None,
             }
         )
+    # rank by projected fantasy points (scoring-aware), not roster%
+    out.sort(key=lambda r: -(r["proj_fpts"] or 0))
     return out
 
 

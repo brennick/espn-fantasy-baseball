@@ -366,8 +366,9 @@ def cmd_freeagents(args: argparse.Namespace, cfg: config.Config) -> int:
     with _client(cfg) as c:
         rows = actions.free_agents(c, limit=args.limit, slot_ids=slot_ids)
     _emit(args, rows, lambda: render.echo(render.table(
-        ["id", "player", "tm", "%own", "status"],
-        [[r["id"], r["name"], r["team"], r["pct_owned"], r["status"]] for r in rows],
+        ["id", "player", "tm", "pos", "projFP", "season", "%own", "status"],
+        [[r["id"], r["name"], r["team"], r["pos"], r["proj_fpts"], r["season_fpts"],
+          r["pct_owned"], r["status"]] for r in rows],
     )))
     return 0
 
