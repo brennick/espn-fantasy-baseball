@@ -477,21 +477,28 @@ def matchup(
 
 
 def injuries(client: EspnFantasyBaseball, team_id: int) -> list[dict[str, Any]]:
-    """Rostered players who are not healthy (IL / day-to-day / out)."""
+    """Rostered players who are not healthy (IL / day-to-day / out).
+
+    Prefers the *player's* injury_status — the roster entry's copy is often a
+    stale `NORMAL` even for players parked on IL. Anyone in an IL slot is always
+    included.
+    """
     healthy = {None, "ACTIVE", "NORMAL"}
+    il_slot = 17
     env = client.get_team(team_id)
     team = find_team(env.teams or [], team_id)
     out = []
     for e in (team.roster.entries if team and team.roster and team.roster.entries else []):
-        status = e.injury_status or (entry_player(e).injury_status if entry_player(e) else None)
-        if status in healthy:
-            continue
         p = entry_player(e)
+        status = (p.injury_status if p else None) or e.injury_status
+        on_il = e.lineup_slot_id == il_slot
+        if status in healthy and not on_il:
+            continue
         out.append({
             "name": p.full_name if p else "?",
             "team": team_abbr(p.pro_team_id if p else None),
             "slot": slot_label(e.lineup_slot_id),
-            "status": status,
+            "status": status if status not in healthy else "IL",
             "player_id": p.id if p else None,
         })
     return out
