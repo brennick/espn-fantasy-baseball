@@ -101,23 +101,35 @@ def pitcher_line(player: Player, *, projected: bool = False) -> dict[str, Any] |
     }
 
 
-def pitcher_quality(player: Player) -> float:
-    """A higher-is-better quality score for ranking pitchers / their starts.
+def points_per_start(player: Player) -> float | None:
+    """Projected fantasy points per start (projected FPTS ÷ projected games started).
 
-    Blends season ERA with the rest-of-season projection (which regresses small
-    samples), so a hot 20-IP arm and a proven one are compared sanely. Falls
-    back to projection-only or a neutral score when stats are missing.
+    The right value metric for starters under a games-started cap: you get a fixed
+    number of starts, so what matters is points *per* start, not season volume.
+    Returns None for relievers / when GS is unavailable.
     """
-    real = pitcher_line(player)
-    proj = pitcher_line(player, projected=True)
-    eras = [
-        x["ERA"] for x in (real, proj)
-        if x and x.get("ERA") is not None and (x["IP"] or proj)
-    ]
-    if not eras:
-        return 0.0
-    era = sum(eras) / len(eras)
-    return -era  # lower ERA -> higher quality
+    fpts = fantasy_points(player, projected=True)
+    d = _stat_dict(player, PROJECTED)
+    gs = d.get(str(STAT_GS)) if d else None
+    if fpts is None or not gs:
+        return None
+    return fpts / gs
+
+
+def pitcher_quality(player: Player) -> float:
+    """Higher-is-better value for ranking a pitcher's starts under the cap.
+
+    Uses league-scored fantasy points per start (NOT ERA — ERA isn't a scoring
+    category; appliedTotal already bakes in the league's K/QS/ER/etc. weights).
+    Falls back to projected then season fantasy points when GS is unavailable.
+    """
+    pps = points_per_start(player)
+    if pps is not None:
+        return pps
+    fp = fantasy_points(player, projected=True)
+    if fp is None:
+        fp = fantasy_points(player)
+    return float(fp) if fp is not None else 0.0
 
 
 def start_cap(client: EspnFantasyBaseball, *, week_len: int = 7) -> int | None:

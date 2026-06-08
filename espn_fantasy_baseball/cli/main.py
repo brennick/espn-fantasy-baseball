@@ -170,13 +170,13 @@ def cmd_streamers(args: argparse.Namespace, cfg: config.Config) -> int:
     rows = []
     for r in data["candidates"][:args.top]:
         days = " ".join(f"SP{d['period']}{d['opp']}" for d in r["start_days"])
-        rows.append([r["name"], r["team"], r["n_starts"], r["ERA"], r["WHIP"],
-                     r["K"], r["pct_owned"], days])
+        rows.append([r["name"], r["team"], r["n_starts"], r["pts_per_start"],
+                     r["proj_fpts"], r["ERA"], r["pct_owned"], days])
     render.echo(render.heading(
         f"Free-agent streamers — {data['days']}d from SP{data['start_period']} "
-        f"(by starts, then ERA)"))
+        f"(by starts × pts/start)"))
     render.echo(render.table(
-        ["pitcher", "tm", "GS", "ERA", "WHIP", "K", "%own", "start days"], rows))
+        ["pitcher", "tm", "GS", "pts/GS", "projFP", "ERA", "%own", "start days"], rows))
     return 0
 
 
@@ -293,8 +293,9 @@ def cmd_trade_eval(args: argparse.Namespace, cfg: config.Config) -> int:
     def side(label, lines, total):
         render.echo(render.heading(label))
         render.echo(render.table(
-            ["player", "tm", "pos", "proj FPTS", "season FPTS"],
-            [[x["name"], x["team"], x["kind"], x["proj_fpts"], x["season_fpts"]] for x in lines]))
+            ["player", "tm", "pos", "projFP", "pts/GS", "season", "injury"],
+            [[x["name"], x["team"], x["kind"], x["proj_fpts"], x["pts_per_start"],
+              x["season_fpts"], x.get("injury") or ""] for x in lines]))
         render.echo(f"  projected total: {total}")
 
     side("You send", data["send"], data["send_proj_total"])

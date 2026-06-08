@@ -62,9 +62,15 @@ is **cap-aware**: it reads the league's starting-pitcher start limit from settin
 and, when you'd exceed it, keeps your best starts (by ERA) and benches the rest. It
 applies day-by-day because ESPN lineups carry forward, and is idempotent.
 
-`trade-eval` compares the projected (and season) fantasy points of each side and
-gives a verdict. `playoff-odds` builds a per-team weekly-score model from completed
-matchups and simulates every remaining matchup to estimate playoff probability.
+All player value is **league-scored fantasy points** (ESPN's `appliedTotal` already
+applies your scoring settings — comparable across hitters and pitchers), never
+proxies like ERA. Because of the SP-start cap, pitchers are valued by **points per
+start**, so `streamers`, the optimizer, and `trade-eval` rank by per-start value
+(ERA/WHIP shown only as context).
+
+`trade-eval` compares projected (and season) fantasy points per side — flagging any
+injured player — and gives a verdict. `playoff-odds` builds a per-team weekly-score
+model from completed matchups and simulates every remaining matchup.
 
 Every read command accepts `--json` for machine-readable output. Credentials
 also come from `ESPN_LEAGUE_ID` / `ESPN_SEASON_ID` / `ESPN_TEAM_ID` /

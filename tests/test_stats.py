@@ -45,6 +45,20 @@ def test_pitcher_line_decoded_ids():
     assert line["K"] == 70 and line["QS"] == 8
 
 
+def test_points_per_start_and_quality_are_scoring_aware():
+    # projected: 240 fantasy points over 16 GS -> 15.0 pts/start (NOT ERA-based)
+    p = Player(id=3, full_name="An Ace", eligible_slots=[13, 14], stats=[
+        PlayerStatEntry(
+            id="102026", season_id=2026, scoring_period_id=0, stat_source_id=1,
+            stat_split_type_id=0, applied_total=240.0,
+            stats={"33": 16.0, "47": 5.00, "48": 200},  # high ERA, but lots of points
+        )
+    ])
+    assert stats.points_per_start(p) == 15.0
+    # pitcher_quality uses points-per-start, so a high-ERA high-K arm still ranks well
+    assert stats.pitcher_quality(p) == 15.0
+
+
 def test_all_active_filter_serializes():
     header = FantasyFilter.all_active().to_header()
     assert "filterActive" in header and "true" in header.lower()

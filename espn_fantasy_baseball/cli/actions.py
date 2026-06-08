@@ -392,10 +392,10 @@ def streamers(
     days: int = 7,
     limit: int = 120,
 ) -> dict[str, Any]:
-    """Rank available free-agent SPs for the week by probable starts + real ERA.
+    """Rank available free-agent SPs for the week by probable starts × per-start value.
 
-    Surfaces actual performance (ERA/WHIP/K) alongside start count and ownership,
-    so streaming picks are made on stats, not roster%.
+    Value is league-scored fantasy points per start (your scoring + start cap make
+    that the truer number than ERA). ERA/WHIP shown as context, not the ranking.
     """
     from espn_fantasy_baseball.cli import stats
     from espn_fantasy_baseball.cli.probables import build_game_index, starter_status
@@ -420,17 +420,19 @@ def streamers(
         if not starts:
             continue
         line = stats.pitcher_line(p) or {}
+        pps = stats.points_per_start(p)
         owned = (p.ownership or {}).get("percentOwned")
         out.append({
             "name": p.full_name, "team": team_abbr(p.pro_team_id), "player_id": p.id,
             "n_starts": len(starts),
             "start_days": [{"period": sp, "opp": opp} for sp, opp in starts],
-            "ERA": line.get("ERA"), "WHIP": line.get("WHIP"),
-            "K": line.get("K"), "IP": line.get("IP"),
+            "pts_per_start": round(pps, 1) if pps is not None else None,
+            "proj_fpts": round(stats.fantasy_points(p, projected=True) or 0, 0),
+            "ERA": line.get("ERA"), "WHIP": line.get("WHIP"), "K": line.get("K"),
             "pct_owned": round(owned, 1) if owned is not None else None,
         })
-    # most starts first, then best (lowest) ERA among arms with enough innings
-    out.sort(key=lambda r: (-r["n_starts"], r["ERA"] if r["ERA"] is not None else 99))
+    # most starts first, then best value PER START (scoring-aware), not ERA
+    out.sort(key=lambda r: (-r["n_starts"], -(r["pts_per_start"] or 0)))
     return {"start_period": start, "days": days, "candidates": out}
 
 
@@ -471,12 +473,16 @@ def analyze_trade(
         p = by_id.get(pid)
         proj = stats.fantasy_points(p, projected=True) if p else None
         season = stats.fantasy_points(p) if p else None
+        is_p = bool(p and is_pitcher(p))
+        pps = stats.points_per_start(p) if is_p else None
         return {
             "name": name, "player_id": pid,
-            "kind": "P" if (p and is_pitcher(p)) else "H",
+            "kind": "P" if is_p else "H",
             "team": team_abbr(p.pro_team_id) if p else "?",
             "proj_fpts": round(proj, 1) if proj is not None else None,
             "season_fpts": round(season, 1) if season is not None else None,
+            "pts_per_start": round(pps, 1) if pps is not None else None,
+            "injury": (p.injury_status if p and p.injury_status not in (None, "ACTIVE") else None),
         }
 
     send_lines = [line(q) for q in send if q in resolved]

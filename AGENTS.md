@@ -86,9 +86,15 @@ client's error includes the exact body sent. Capture a real move with
   as a per-day rate; weekly cap = `limitValue × 7`. `stats.start_cap()` reads it;
   the optimizer keeps the best `cap` starts (by ERA) and benches the rest.
 - **Pitcher detection:** use `eligible_slots & {13,14,15}`, NOT
-  `default_position_id` (unreliable in FLB — id 9 is an outfielder). For *quality*
-  use `ownership.percentOwned` for the slot-fill tiebreak and `stats.pitcher_line`
-  (ERA/WHIP/K) for real performance — `applied_stat_total` is noisy on future reads.
+  `default_position_id` (unreliable in FLB — id 9 is an outfielder).
+- **Value is league-scored fantasy points, not proxies.** ESPN's `appliedTotal`
+  (`stats.fantasy_points`) already applies this league's scoring weights, so it's
+  comparable across hitters and pitchers — use it, NOT ERA/AVG. The optimizer
+  ranks by projected fantasy points. Under the **SP-start cap**, the right pitcher
+  metric is **points per start** (`stats.points_per_start`) — `pitcher_quality`,
+  the cap selection, `fb streamers`, and `fb trade-eval` all use it. ERA/WHIP are
+  context only. (`applied_stat_total` on roster *entries* is noisy on future reads;
+  use the player's season/projected stat entry via `stats.*` instead.)
 - **Stat IDs:** the corrected ids are in `constants.py` — pitching (ERA=47, OUTS=34
   → IP=outs/3, ER=45, K=48, QS=63, WHIP=41, GS=33) and batting (AVG=2, TB=8, SLG=9,
   SB=11, OBP=17, OPS=18, RBI=20, R=21, K=27). Older references mislabel these. The
