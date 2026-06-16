@@ -112,18 +112,17 @@ def _is_reliever(p: Player) -> bool:
 def pitcher_value(p: Player, status: dict[str, Any]) -> int:
     """Expected-contribution tier for a pitcher on a day.
 
-    A probable starter throws 5-6 innings; a reliever whose team plays will
-    likely appear; a starter who ISN'T probable sits in the bullpen and scores
-    ~0. So relievers outrank non-probable starters — never bench a live RP for a
-    dead SP. Tiers: 3 probable SP > 2 RP plays > 1 non-probable SP plays > 0 off.
+    A probable starter throws 5-6 innings; a reliever whose team plays will likely
+    appear. A starter who is NOT the probable that day scores ~0 *whether or not
+    his team plays* — he doesn't pitch — so he's no better than a team-off arm
+    (don't churn between them or pull one into a slot over a live reliever).
+    Tiers: 2 probable SP > 1 live RP > 0 (non-probable SP / team off).
     """
     if status["status"] == PROBABLE:
-        return 3
-    if status["plays"] and _is_reliever(p):
         return 2
-    if status["plays"]:
+    if status["plays"] and _is_reliever(p):
         return 1
-    return 0
+    return 0  # non-probable starter doesn't pitch -> same as team off
 
 
 def _rank_pitchers(

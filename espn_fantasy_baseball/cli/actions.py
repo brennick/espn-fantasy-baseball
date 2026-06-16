@@ -295,10 +295,10 @@ def optimize_week(
 ) -> dict[str, Any]:
     """Preview optimal lineups for the next ``days`` scoring periods (no writes).
 
-    ESPN lineups carry forward (a day's lineup propagates to later days until
-    they lock), so we thread each day's target lineup forward as the assumed
-    starting state for the next day — otherwise the preview double-counts moves
-    that an earlier day already made. Respects the league's SP-start cap.
+    Reads each day's *actual* roster state (the same logic ``apply_optimization``
+    uses), so the preview matches what an apply would do — your daily lineups are
+    set independently, so simulating carry-forward instead would show phantom
+    moves for days that are already optimal. Respects the league's SP-start cap.
     """
     from espn_fantasy_baseball.cli import optimize as opt
     from espn_fantasy_baseball.cli import stats
@@ -317,10 +317,8 @@ def optimize_week(
     )
 
     periods: list[dict[str, Any]] = []
-    carried: dict[int, int] | None = None
     for sp in week:
-        players, read_slot, quality, names = _roster_state(client, team_id, sp)
-        current_slot = carried if carried is not None else read_slot
+        players, current_slot, quality, names = _roster_state(client, team_id, sp)
         target = opt.optimize_period(
             players, current_slot, slot_counts, index, sp,
             quality=lambda p, q=quality: q.get(p.id, 0.0),
@@ -332,7 +330,6 @@ def optimize_week(
         )
         per["future"] = sp != current
         periods.append(per)
-        carried = target  # propagate this day's lineup forward
     return {
         "team_id": team_id, "start_period": start, "days": days,
         "start_cap": cap, "projected_starts": total_starts, "periods": periods,
