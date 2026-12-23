@@ -1,212 +1,127 @@
-# espn-fantasy-baseball
+<div align="center">
+  <img src="docs/logo.svg" width="88" alt="Logo: a baseball infield with one base lit up">
+  <h1>espn-fantasy-baseball</h1>
+  <p>A command line and Python client that runs an ESPN fantasy baseball team: it sets lineups, finds pitchers to pick up and works out your playoff odds.</p>
+  <img src="docs/optimize.png" width="660" alt="Terminal output of the optimize command for three days. Each day lists the lineup changes, such as a bench hitter moving to second base, and the pitchers due to start. It ends with 4 projected starts out of a limit of 7, and says nothing was sent.">
+</div>
 
-Typed Python SDK **and `fb` CLI** for the ESPN Fantasy Baseball API.
+In ESPN fantasy baseball you set a lineup every day. Teams have days off, starting pitchers go every fifth day or so, and many leagues limit how many starts you can use in a week. `fb optimize` plans the days ahead and shows you the changes. Add `--apply` and it makes them.
 
-Lightweight (two runtime deps: `httpx`, `pydantic`) and built from actual traffic
-captured against ESPN's web app — models reflect what the server returns, not
-what docs claim. `extra='allow'` on every model means unknown fields survive
-when ESPN changes the API.
+This is an unofficial project, not affiliated with or endorsed by ESPN. It uses the same undocumented API as ESPN's website.
 
-Reads are the verified core. Lineup changes (including future days) and free-agent
-add/drops have been **confirmed against live traffic**; waiver claims and trade
-proposals are built to the same protocol but not yet exercised end-to-end (see
-[Write actions](#write-actions)).
+## Try it without an account
 
-## Install
+You need Python 3.11 or newer. Clone this repo, then from its folder:
 
-```
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
 pip install -e .
+
+python -m demo optimize --days 3
+python -m demo playoff-odds
 ```
 
-This installs the `fb` (and `espn-fantasy`) command.
+`python -m demo` runs the real `fb` command against a made-up league in [demo.py](demo.py), with no network. Every `fb` command below works there except waiver claims, trades and add/drops, which it only previews.
 
-## CLI
+<img src="docs/playoff-odds.png" width="660" alt="Terminal output of the playoff-odds command: eight made-up teams with their records, average points and chance of making the playoffs, from 99.3% down to 0.0%.">
 
-```
-# one-time setup — stored at ~/.config/espn-fantasy-baseball/config.toml (0600)
-fb config set --league 12345 --season 2026 --team 4 \
-    --swid '{ABCD-...}' --s2 '<espn_s2 cookie>'
+## Use it with your league
 
-fb standings                 # league standings
-fb whoami                    # league summary + your roster
-fb roster                    # your roster (or: fb roster --team 7)
-fb matchup                   # your head-to-head: totals, margin, day-by-day flow
-fb injuries                  # rostered players who are hurt / IL / day-to-day
-fb scoreboard                # this week's matchup scores
-fb freeagents --pos SP --limit 15
-fb player "Freddie Freeman"  # stat line (hitter or pitcher) + outlook + news
-fb transactions
-
-# probable starters (the "P" badge from the app), for today or a future day:
-fb probables                       # your pitchers' start status this period
-fb probables --period 76 --free-agents   # + available streamers to pick up
-fb roster --starts                 # roster with a P?/opp column for pitchers
-
-# rank free-agent SPs to stream, by starts-this-week then real ERA/WHIP:
-fb streamers --days 7              # two-start arms first, with ERA/WHIP/K
-
-# optimize your lineup for the days ahead (dry-run by default):
-fb optimize --days 7               # preview the week's moves
-fb optimize --days 7 --apply       # set every day's optimal lineup
-
-# analysis:
-fb trade-eval --send "Jackson Holliday" --receive "Otto Lopez"  # value comparison
-fb playoff-odds --sims 10000       # Monte-Carlo playoff probabilities
+```sh
+fb config set --league 12345 --season 2026 --team 4
+fb standings
 ```
 
-The optimizer each day maximizes the number of *playing* starters (a player whose
-team is off scores 0) and fills the pitching slots by expected value —
-**probable starter > live reliever > a starter who isn't pitching that day** —
-ranking by **projected fantasy points**, without churning equivalent players. It
-is **cap-aware**: it reads the league's starting-pitcher start limit from settings
-and, when you'd exceed it, keeps your best starts (by ERA) and benches the rest. It
-applies day-by-day because ESPN lineups carry forward, and is idempotent.
+The league id is in the address of your league page, and `fb teams` lists the team ids. For a private league, or to change anything, ESPN also needs two cookies from a browser that is signed in. They are called `SWID` and `espn_s2`, and you can find them in the developer tools under Application, Cookies.
 
-All player value is **league-scored fantasy points** (ESPN's `appliedTotal` already
-applies your scoring settings — comparable across hitters and pitchers), never
-proxies like ERA. Because of the SP-start cap, pitchers are valued by **points per
-start**, so `streamers`, the optimizer, and `trade-eval` rank by per-start value
-(ERA/WHIP shown only as context).
-
-`trade-eval` compares projected (and season) fantasy points per side — flagging any
-injured player — and gives a verdict. `playoff-odds` builds a per-team weekly-score
-model from completed matchups and simulates every remaining matchup.
-
-Every read command accepts `--json` for machine-readable output. Credentials
-also come from `ESPN_LEAGUE_ID` / `ESPN_SEASON_ID` / `ESPN_TEAM_ID` /
-`ESPN_SWID` / `ESPN_S2` env vars, which override the config file.
-
-### Write actions
-
-Writes require credentials and mutate your real team, so they preview the exact
-request body and prompt for confirmation:
-
+```sh
+fb config set --swid '{ABCD-...}' --s2 '<espn_s2 cookie>'
 ```
-fb move "Skubal" SP                  # set a lineup slot
-fb bench "Tired Reliever"
+
+Anyone who has those cookies can act as you on ESPN, so keep them out of anything you share. They are saved in `~/.config/espn-fantasy-baseball/config.toml`, which only your user can read. You can set `ESPN_SWID` and `ESPN_S2` in the environment instead.
+
+| Command | What it shows |
+|---|---|
+| `fb optimize --days 7` | lineup changes for the days ahead, starting tomorrow |
+| `fb streamers --days 7` | free-agent pitchers by number of starts, then points per start |
+| `fb probables --free-agents` | who is due to start today, on your team and available |
+| `fb playoff-odds` | each team's chance of making the playoffs |
+| `fb trade-eval --send "Name" --receive "Name"` | projected points on each side of a trade |
+| `fb matchup` | your current matchup, day by day |
+| `fb roster`, `fb injuries`, `fb player "Name"` | your team, who is hurt, one player's season |
+| `fb freeagents --pos SP` | available players by projected points |
+
+`fb --help` lists the rest. Read commands take `--json`.
+
+## Making changes
+
+```sh
+fb move "Some Player" SP
 fb add "Hot Pickup" --drop "Cold Bat"
-fb add "Closer" --waiver --bid 12    # FAAB waiver claim
-fb trade --to 7 --send 35983 --receive 41100
-
-# preview only (prints the JSON ESPN would receive, sends nothing):
-fb move "Skubal" SP --dry-run
-# skip the confirmation prompt (e.g. in scripts):
-fb move "Skubal" SP --yes
+fb add "Closer" --waiver --bid 12
+fb trade --to 7 --send 101 --receive 204
 ```
 
-Ambiguous player names **fail loud** with a candidate list rather than guessing.
+Each of these prints the request it is about to send and asks first. `--dry-run` stops there and `--yes` skips the question. If a name matches more than one player it lists them and does nothing. Trades take player ids, which `fb roster` shows.
 
-Verification status of the write payloads:
+| Change | Tried on a real league? |
+|---|---|
+| Set a lineup, today or a future day | yes |
+| Add or drop a free agent | yes |
+| Waiver claim | no |
+| Trade proposal | no |
 
-| Action | Transaction type | Verified live? |
-|---|---|---|
-| Set today's lineup | `ROSTER` | ✅ |
-| Set a future day's lineup | `FUTURE_ROSTER` | ✅ |
-| Add / drop a free agent | `FREEAGENT` | ✅ |
-| Waiver claim (FAAB) | `WAIVER` | ⚠️ built, not yet exercised |
-| Propose a trade | `TRADE_PROPOSAL` | ⚠️ built, not yet exercised |
+[scripts/inspect_writes.py](scripts/inspect_writes.py) helps check the last two: make the move on ESPN's website while recording the network traffic, and it prints the request to compare with `--dry-run`.
 
-To validate an unverified type, perform it once in the web app with DevTools open,
-export a HAR, and run `python scripts/inspect_writes.py capture.har` to compare the
-real request body against what `writes.py` produces. ESPN rejects a bad shape with
-a clear JSON message (e.g. `Invalid Input`), so nothing mutates on a failed call.
+## How it works
 
-## SDK quick start
+- [client.py](espn_fantasy_baseball/client.py) makes the HTTP requests and returns typed Pydantic models. [writes.py](espn_fantasy_baseball/writes.py) builds the bodies for changes as plain dicts.
+- [cli/actions.py](espn_fantasy_baseball/cli/actions.py) has the logic for each command and returns plain data. [cli/main.py](espn_fantasy_baseball/cli/main.py) only parses arguments and prints.
+
+**Player value** is fantasy points under your league's own scoring, which ESPN includes with each player. That makes hitters and pitchers comparable.
+
+**The optimizer** treats each day as a matching problem between players and slots, since most hitters can fill several.
+
+- Hitters whose team plays come before hitters who are off or on the injured list, so as many as possible play.
+- It only replaces a starter who isn't playing. If a better hitter is on your bench and both play, it leaves your lineup alone. Season projections say little about a single day.
+- Pitchers due to start come first, then relievers whose team plays, then everyone else.
+- If you have more starts than the league allows, it keeps the ones worth the most projected points per start.
+
+**Playoff odds** play out the rest of the regular season 10,000 times. Each team's weekly score is drawn from a normal distribution based on its finished weeks. The current week keeps the points already scored and only draws the days that are left.
+
+## Use it from Python
 
 ```python
 from espn_fantasy_baseball import EspnFantasyBaseball
 
-# Public leagues need no auth. Private leagues need SWID + espn_s2 cookies
-# (find them in browser devtools under Application → Cookies → fantasy.espn.com).
-with EspnFantasyBaseball(
-    league_id=12345,
-    season_id=2026,
-    swid="{ABCD-...}",       # optional
-    espn_s2="long-token...", # optional
-) as c:
-    settings = c.get_settings()
-    print(settings.settings.name, settings.settings.size)
-
-    team = c.get_team(team_id=4)
-    for entry in team.teams[0].roster.entries:
-        p = entry.player_pool_entry.player
-        print(entry.lineup_slot_id, p.full_name, p.injury_status)
-
-    agents = c.get_free_agents(limit=25, slot_ids=[14])  # SPs only
+with EspnFantasyBaseball(league_id=12345, season_id=2026) as espn:
+    team = espn.get_team(4).teams[0]
+    for entry in team.roster.entries:
+        player = entry.player_pool_entry.player
+        print(player.full_name, player.injury_status)
 ```
 
-## Available methods
+[docs/client.md](docs/client.md) lists every method. [AGENTS.md](AGENTS.md) has rules for letting an AI agent run `fb`, and notes on ESPN's API that took some finding.
 
-| Method | Returns |
-|---|---|
-| `get_settings()` | league settings, status, teams, members |
-| `get_teams()` | all teams with records and points |
-| `get_team(team_id)` | one team with its roster |
-| `get_roster(team_id, scoring_period_id=None)` | roster as of a period |
-| `get_scoreboard(scoring_period_id=None)` | live matchup scores |
-| `get_matchup(matchup_period_id)` | full matchup detail |
-| `get_schedule()` | full league schedule |
-| `get_standings()` | standings |
-| `get_draft_recap()` | draft picks + settings |
-| `get_transactions()` | historical + pending transactions |
-| `get_players(filter=FantasyFilter)` | league-scoped player list |
-| `get_free_agents(limit, slot_ids, ...)` | free agents and waivers |
-| `get_player_card(player_id)` | detailed player card |
-| `get_season_state()` | current scoring period + game state |
-| `get_pro_team_schedules()` | MLB team schedules |
-| `get_all_players(scoring_period_id=0)` | lightweight full player index |
-| `get_player_news(player_ids, days=None)` | news feed |
-| `get_mlb_games(date_yyyymmdd)` | MLB games on a date |
-| `get_league_raw(views=[...])` | escape hatch: any view combination |
+## Known limits
 
-Write methods (need auth; mutate your team):
+- It is for head-to-head points leagues. The optimizer, trades and playoff odds only look at points, so they mean nothing in a category league.
+- The limit on starts is counted over the days you optimize. It doesn't know about starts already used this week or where the week ends, so it is only exact when you plan one whole matchup week.
+- Playoff odds assume seven-day weeks. ESPN's opening week and All-Star week are longer.
+- It plans from the schedule and injury reports, not from the batting orders teams post on the day.
+- `streamers` and `freeagents` rank the most-owned free agents, not all of them. Raise `--limit` to look further.
+- The optimizer has only been run for real in a league with general P slots. Leagues with separate SP and RP slots are covered by tests only.
+- For a few minutes after a change, ESPN may still return the old roster. `fb transactions` shows whether it went through.
 
-| Method | Does |
-|---|---|
-| `set_lineup(team_id, moves, scoring_period_id, future=)` | move players between slots (`future=True` for a non-current day) |
-| `add_drop(team_id, scoring_period_id, add_player_id=, drop_player_id=, waiver=, bid_amount=)` | add and/or drop a player |
-| `propose_trade(from_team_id, to_team_id, send_player_ids, receive_player_ids, ...)` | propose a trade |
+## Development
 
-Higher-level helpers (CLI/MCP-ready) live in `espn_fantasy_baseball.cli.actions`
-(roster, standings, probables, streamers, `optimize_week`/`apply_optimization`),
-with probable-starter and optimization logic in `cli/probables.py`, `cli/optimize.py`,
-and `cli/stats.py`.
-
-## Running tests
-
-Tests that assert on real response shape require HAR fixtures in
-`tests/fixtures/` (gitignored — they contain personal league data). To regenerate:
-
-1. Log into fantasy.espn.com and click through league home, team, scoreboard,
-   standings, free agents, draft recap, matchup.
-2. DevTools → Network → Export HAR (with sensitive data).
-3. Save to the repo root and run the extractor:
-
-```
-python scripts/extract_fixtures.py your-capture.har
+```sh
+pip install -e '.[dev]'
+pytest
+ruff check .
 ```
 
-Tests that only validate client request shape (URL, headers, filter serialization)
-run with no fixtures.
+The tests use the same made-up league. One extra test checks the models against real responses. It is skipped unless you export a HAR from ESPN's site and run `python scripts/extract_fixtures.py capture.har`. A HAR contains your sign-in, so `.gitignore` keeps it and the extracted files out of git.
 
-```
-pytest                  # runs all; fixture-dependent tests skip if absent
-```
-
-## Status
-
-Alpha, but exercised hard against a live private league: all reads, lineup writes
-(current + future day), and free-agent add/drops have run end-to-end. Caveats:
-
-- `WAIVER` and `TRADE_PROPOSAL` writes are built but not yet run live.
-- `get_player_news` response bodies were not captured; the `NewsItem` model is
-  best-effort and relies on `extra='allow'`.
-- After a write, `lm-api-reads` roster reads can lag a few minutes (CDN cache);
-  the `get_transactions` `EXECUTED` status is the authoritative confirmation.
-- ESPN's `defaultPositionId` is unreliable in baseball (pitcher detection uses
-  lineup eligibility instead), and some stat IDs in older docs are wrong — the
-  ones in `constants.py` are corrected against live data.
-
-## License
-
-MIT
+MIT license.

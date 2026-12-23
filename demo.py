@@ -218,6 +218,8 @@ class DemoLeague:
         views = set(query.get_list("view"))
         if path.endswith("/news/players"):
             return httpx.Response(200, json={"feed": []})
+        if path.endswith("/flb/games"):
+            return httpx.Response(200, json={"events": []})
         if path.endswith("/players"):
             return httpx.Response(200, json=[
                 {k: v for k, v in _player(p).items() if k in PLAYER_INDEX_KEYS} for p in PLAYERS])

@@ -16,10 +16,12 @@ AI agent driving a user's fantasy team, read this first.
 - `espn_fantasy_baseball/cli/main.py` — argparse + rendering only.
 - `espn_fantasy_baseball/cli/probables.py` — probable-starter resolution (the
   app's "P" badge), pitcher detection, value tiers.
-- `espn_fantasy_baseball/cli/optimize.py` — daily lineup solver (bipartite hitter
-  matching, pitcher tiers, incumbency, SP-start-cap exclusion).
-- `espn_fantasy_baseball/cli/stats.py` — pitcher stat lines, quality score, and
+- `espn_fantasy_baseball/cli/optimize.py` — daily lineup solver (bipartite matching,
+  pitcher tiers, incumbency, SP-start-cap exclusion).
+- `espn_fantasy_baseball/cli/stats.py` — stat lines, points per start, and
   `start_cap()` (reads the league's GS limit from settings).
+- `demo.py` — a made-up league. `python -m demo <command>` runs any `fb` command
+  against it, and the tests use it. Try things here before a real league.
 
 ## How to drive it from the shell
 
@@ -36,8 +38,8 @@ fb player "Tarik Skubal" --json
 
 1. **Reads are free. Writes mutate the user's real team.** Never run a write the
    user did not ask for.
-2. **Always preview with `--dry-run` first.** It prints the exact JSON body that
-   would be POSTed. Show that to the user before executing.
+2. **Always preview with `--dry-run` first.** It prints the JSON body that would be
+   POSTed, with the user's SWID cookie masked. Show that to the user before executing.
 3. **Resolution fails loud.** If a player name is ambiguous, the command lists
    candidate ids and exits non-zero — it will not guess. Re-run with the exact
    player id.
@@ -55,7 +57,7 @@ Confirmed live: **lineup** (`ROSTER` today, `FUTURE_ROSTER` for other days) and
 When working an unverified type, treat the first real call as verification. ESPN
 rejects a bad shape with a clear JSON message (e.g. `Invalid Input`, or a 409 with
 a specific reason) and **mutates nothing on failure**, so it's safe to probe. The
-client's error includes the exact body sent. Capture a real move with
+client's error includes the body sent, with the SWID masked. Capture a real move with
 `scripts/inspect_writes.py` and reconcile `writes.py` against it.
 
 ## Common multi-step flows
@@ -64,8 +66,9 @@ client's error includes the exact body sent. Capture a real move with
   for the bench candidates; recommend moves; apply with `fb move <player> <slot>
   --dry-run`, then `--yes` after approval.
 - **"Who should I stream?"** → `fb streamers --json` (ranks free-agent SPs by
-  starts-this-week then real ERA/WHIP). Check the SP-start cap first — a pickup
-  only helps if you have cap room (`fb optimize` reports projected vs cap).
+  number of starts, then projected points per start). Check the SP-start cap first —
+  a pickup only helps if you have cap room. `fb optimize` reports projected starts
+  against the cap, but does not know how many were already used this week.
 - **"Optimize my week."** → `fb optimize --days 7` (preview), then `--apply`.
 
 ## ESPN lineup quirks worth knowing
@@ -84,20 +87,32 @@ client's error includes the exact body sent. Capture a real move with
   `EXECUTED`) — the HTTP 2xx response and a stale roster read are not proof.
 - **SP-start cap** lives in `roster_settings.lineupSlotStatLimits` (statId 33 = GS)
   as a per-day rate; weekly cap = `limitValue × 7`. `stats.start_cap()` reads it;
-  the optimizer keeps the best `cap` starts (by ERA) and benches the rest.
-- **Pitcher detection:** use `eligible_slots & {13,14,15}`, NOT
-  `default_position_id` (unreliable in FLB — id 9 is an outfielder).
+  the optimizer keeps the best `cap` starts (by points per start) in the days it
+  plans and benches the rest. A matchup side's `cumulativeScore.statBySlot["22"].value`
+  is the number of starts used so far this week; nothing reads it yet.
+- **The start cap covers the planned days, not the matchup week.** It is exact only
+  when those days are one whole matchup week.
+- **Pitcher detection:** use `eligible_slots & {13,14,15}`. `default_position_id`
+  (1 = SP, 11 = RP) misses two-way players, whose default position is DH. The
+  optimizer bats a two-way player except on days he is a probable starter.
+- **Injuries:** use the player's `injury_status`. The roster entry has one too, but it
+  says `NORMAL` even for players on the IL. Values say `DL`, e.g. `TEN_DAY_DL`.
+- **The current week's `totalPoints` leaves out today** until its games are final.
+  `pointsByScoringPeriod` includes today.
 - **Value is league-scored fantasy points, not proxies.** ESPN's `appliedTotal`
   (`stats.fantasy_points`) already applies this league's scoring weights, so it's
   comparable across hitters and pitchers — use it, NOT ERA/AVG. The optimizer
-  ranks by projected fantasy points. Under the **SP-start cap**, the right pitcher
-  metric is **points per start** (`stats.points_per_start`) — `pitcher_quality`,
-  the cap selection, `fb streamers`, and `fb trade-eval` all use it. ERA/WHIP are
-  context only. (`applied_stat_total` on roster *entries* is noisy on future reads;
+  ranks by projected fantasy points, after who plays and who already starts: it never
+  benches a starter who plays for a better bench player who also plays. Under the
+  **SP-start cap**, the right pitcher metric is **points per start**
+  (`stats.points_per_start`), which the cap selection and `fb streamers` use.
+  `fb trade-eval` shows it but compares projected totals. ERA/WHIP are context only.
+  (`applied_stat_total` on roster *entries* is noisy on future reads;
   use the player's season/projected stat entry via `stats.*` instead.)
-- **Stat IDs:** the corrected ids are in `constants.py` — pitching (ERA=47, OUTS=34
-  → IP=outs/3, ER=45, K=48, QS=63, WHIP=41, GS=33) and batting (AVG=2, TB=8, SLG=9,
-  SB=11, OBP=17, OPS=18, RBI=20, R=21, K=27). Older references mislabel these. The
+- **Stat IDs:** they are in `constants.py` — pitching (ERA=47, OUTS=34 → IP=outs/3,
+  ER=45, K=48, QS=63, WHIP=41, GS=33, SVO=56, SV=57, HLD=60) and batting (AVG=2, TB=8,
+  SLG=9, BB=10, OBP=17, OPS=18, R=20, RBI=21, SB=23, K=27). Other lists disagree, so
+  check a new id against a player whose season you can look up. The
   headline number in a points league is fantasy points (`appliedTotal`), and the
   player-card view returns several season-split entries — pick the canonical one
   (`id == "00<season>"`); `stats.hitter_line`/`pitcher_line` do this.

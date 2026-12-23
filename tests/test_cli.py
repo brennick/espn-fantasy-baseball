@@ -14,6 +14,7 @@ READS = [
     "optimize --days 3", "streamers", "matchup", "scoreboard", "schedule", "injuries",
     "trade-eval --send Plimpton --receive Halvorsen", "playoff-odds --sims 20",
     "freeagents --pos SP", "player Fennimore", "news Fennimore", "draft", "transactions", "season",
+    "mlb 20260620",
 ]
 
 
