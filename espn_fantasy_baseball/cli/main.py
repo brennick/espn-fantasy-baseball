@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 
 from espn_fantasy_baseball.cli import actions, config, render
-from espn_fantasy_baseball.cli.helpers import SLOT_BY_NAME
+from espn_fantasy_baseball.cli.helpers import SLOT_BY_NAME, resolve_player_id
 from espn_fantasy_baseball.client import EspnFantasyBaseball
 
 # --------------------------------------------------------------------------- #
@@ -402,7 +402,7 @@ def cmd_news(args: argparse.Namespace, cfg: config.Config) -> int:
     with _client(cfg) as c:
         ids = []
         for q in args.players:
-            pid, _ = actions.resolve_player_id(c, q)
+            pid, _ = resolve_player_id(c, q)
             if pid:
                 ids.append(pid)
         if not ids:
