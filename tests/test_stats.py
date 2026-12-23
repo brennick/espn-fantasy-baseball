@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from espn_fantasy_baseball.cli import stats
+from espn_fantasy_baseball.constants import resolve_stat
 from espn_fantasy_baseball.filters import FantasyFilter
 from espn_fantasy_baseball.models import Player, PlayerStatEntry
 
@@ -12,12 +13,12 @@ def _hitter_with_splits() -> Player:
     partial = PlayerStatEntry(
         id="x", season_id=2026, scoring_period_id=70, stat_source_id=0,
         stat_split_type_id=0, applied_total=170.0,
-        stats={"2": 0.28, "5": 10, "20": 33, "21": 35, "11": 1, "17": 0.36, "18": 0.84},
+        stats={"2": 0.28, "5": 10, "20": 33, "21": 35, "23": 1, "17": 0.36, "18": 0.84},
     )
     full = PlayerStatEntry(
         id="002026", season_id=2026, scoring_period_id=0, stat_source_id=0,
         stat_split_type_id=0, applied_total=394.0,
-        stats={"2": 0.295, "5": 24, "20": 81, "21": 90, "11": 7, "17": 0.367, "18": 0.869},
+        stats={"2": 0.295, "5": 24, "20": 81, "21": 90, "11": 7, "23": 6, "17": 0.367, "18": 0.869},
     )
     return Player(id=1, full_name="Freddie Freeman", eligible_slots=[3, 12],
                   stats=[partial, full])
@@ -27,8 +28,16 @@ def test_hitter_line_uses_canonical_season_entry():
     line = stats.hitter_line(_hitter_with_splits())
     assert line["FPTS"] == 394.0          # not the 170 partial
     assert line["HR"] == 24
-    assert line["R"] == 90 and line["RBI"] == 81
+    assert line["R"] == 81 and line["RBI"] == 90
+    assert line["SB"] == 6  # not 7, which is intentional walks
     assert round(line["OPS"], 3) == 0.869
+
+
+def test_batting_ids_match_a_known_season():
+    # Shohei Ohtani's 2025 season as ESPN returns it: 55 HR, 109 BB, 146 R, 102 RBI, 20 SB
+    season = {"5": 55, "10": 109, "11": 20, "20": 146, "21": 102, "23": 20}
+    labels = {resolve_stat(stat_id): value for stat_id, value in season.items()}
+    assert labels == {"HR": 55, "BB": 109, "IBB": 20, "R": 146, "RBI": 102, "SB": 20}
 
 
 def test_pitcher_line_decoded_ids():

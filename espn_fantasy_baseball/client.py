@@ -166,12 +166,15 @@ class EspnFantasyBaseball:
         """All teams with records, points, and metadata (no rosters)."""
         return self.get_league_raw(["mTeam"])
 
-    def get_team(self, team_id: int) -> LeagueEnvelope:
-        """A single team with its current roster."""
+    def get_team(
+        self, team_id: int, scoring_period_id: int | None = None
+    ) -> LeagueEnvelope:
+        """A single team with its roster, now or as of a specific scoring period."""
         return self.get_league_raw(
             ["mTeam", "mRoster"],
             for_team_id=team_id,
             roster_for_team_id=team_id,
+            scoring_period_id=scoring_period_id,
         )
 
     def get_roster(

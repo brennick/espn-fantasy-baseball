@@ -16,8 +16,8 @@ from espn_fantasy_baseball.constants import MLB_TEAM_ABBREVS
 from espn_fantasy_baseball.models import Player
 
 # Lineup slots that only pitchers are eligible for: P / SP / RP.
-# (default_position_id is unreliable for FLB — e.g. id 9 is an outfielder, not SP —
-# so eligibility is the trustworthy pitcher signal.)
+# Eligibility is used rather than default_position_id because it also covers two-way
+# players, whose default position is DH.
 PITCHER_SLOTS = {13, 14, 15}
 
 PROBABLE = "PROBABLE"

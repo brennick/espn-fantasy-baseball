@@ -113,7 +113,7 @@ def roster(
     scoring_period_id: int | None = None,
     starts: bool = False,
 ) -> dict[str, Any]:
-    env = client.get_team(team_id)
+    env = client.get_team(team_id, scoring_period_id=scoring_period_id)
     team = find_team(env.teams or [], team_id)
     if team is None:
         return {"team_id": team_id, "name": None, "entries": []}
@@ -133,7 +133,7 @@ def roster(
                 r["start"] = ""
                 r["opp"] = ""
     # active slots first, then bench, then IL; preserve slot order roughly
-    rows.sort(key=lambda r: (not r["starting"], r["slot_id"] or 99))
+    rows.sort(key=lambda r: (not r["starting"], 99 if r["slot_id"] is None else r["slot_id"]))
     return {"team_id": team_id, "name": team_label(team), "entries": rows}
 
 
@@ -143,7 +143,7 @@ def roster_probables(
     """Pitchers on a team with their start status for a scoring period."""
     sp = scoring_period_id or current_scoring_period(client)
     index = build_game_index(client)
-    env = client.get_team(team_id)
+    env = client.get_team(team_id, scoring_period_id=scoring_period_id)
     team = find_team(env.teams or [], team_id)
     out: list[dict[str, Any]] = []
     for e in (team.roster.entries if team and team.roster and team.roster.entries else []):
@@ -885,7 +885,7 @@ def plan_move(
     scoring_period_id: int | None = None,
 ) -> dict[str, Any]:
     """Resolve a single lineup move into a plan with the exact request payload."""
-    env = client.get_team(team_id)
+    env = client.get_team(team_id, scoring_period_id=scoring_period_id)
     team = find_team(env.teams or [], team_id)
     if team is None:
         return {"ok": False, "error": f"team {team_id} not found"}

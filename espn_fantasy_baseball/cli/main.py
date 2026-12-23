@@ -266,11 +266,10 @@ def cmd_matchup(args: argparse.Namespace, cfg: config.Config) -> int:
     if not data.get("found"):
         render.warn(f"no matchup found for team {team_id} in period {data['matchup_period']}")
         return 1
-    sign = "+" if data["margin"] >= 0 else ""
     render.echo(render.heading(
         f"Matchup period {data['matchup_period']} — {data['status']}"))
     render.echo(f"{data['me']}  {data['my_points']}   "
-                f"{'leads' if data['leading'] else 'trails'} by {sign}{data['margin']}   "
+                f"{'leads' if data['leading'] else 'trails'} by {abs(data['margin'])}   "
                 f"{data['opp_points']}  {data['opponent']}")
     render.echo("")
     render.echo(render.table(

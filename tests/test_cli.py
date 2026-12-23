@@ -72,3 +72,29 @@ def test_ambiguous_name_lists_candidates(fb, league):
     assert code == 1
     assert "Desmond Ives" in err and "Gideon Ives" in err
     assert league.posted == []
+
+
+def test_roster_shows_the_requested_day(fb, league):
+    fb("move", "Farthingale", "2B", "--period", "97", "--yes")
+
+    def slot(*argv: str) -> str:
+        roster = json.loads(fb("roster", "--json", *argv)[1])
+        return next(e["slot"] for e in roster["entries"] if e["name"] == "Nico Farthingale")
+
+    assert slot() == "BE"
+    assert slot("--period", "97") == "2B"
+    # and a move on that day starts from the slot he has then, not from today's
+    fb("move", "Farthingale", "3B", "--period", "97", "--yes")
+    assert league.posted[-1]["items"][0]["fromLineupSlotId"] == 2
+
+
+def test_roster_starts_with_the_catcher_and_shows_injuries(fb):
+    entries = json.loads(fb("roster", "--json")[1])["entries"]
+    assert entries[0]["slot"] == "C"
+    assert {e["name"]: e["inj"] for e in entries if e["inj"] != "ACTIVE"} == {
+        "August Pellerin": "TEN_DAY_DL"
+    }
+
+
+def test_matchup_gives_the_margin_once(fb):
+    assert "trails by 41.0 " in fb("matchup")[1]

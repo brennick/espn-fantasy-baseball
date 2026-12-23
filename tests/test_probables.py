@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from espn_fantasy_baseball.cli import probables
+from espn_fantasy_baseball.cli.helpers import position_label
 from espn_fantasy_baseball.models import Player
 
 
-def test_is_pitcher_uses_eligibility_not_position():
-    # default_position_id 9 is an OUTFIELDER in FLB, not a pitcher
+def test_is_pitcher_uses_eligibility():
     hitter = Player(id=1, full_name="Kyle Tucker", default_position_id=9,
                     eligible_slots=[10, 5, 12, 16, 17])
     pitcher = Player(id=2, full_name="Chris Sale", default_position_id=1,
                      eligible_slots=[13, 14, 16, 17])
     assert not probables.is_pitcher(hitter)
     assert probables.is_pitcher(pitcher)
+    assert (position_label(9), position_label(1), position_label(11)) == ("RF", "SP", "RP")
 
 
 def test_starter_status_maps_game_to_probable():

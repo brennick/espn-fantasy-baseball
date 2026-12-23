@@ -61,7 +61,8 @@ def entry_row(entry: RosterEntry) -> dict[str, Any]:
         "name": (p.full_name if p else None) or "?",
         "team": team_abbr(p.pro_team_id if p else None),
         "pos": position_label(p.default_position_id if p else None),
-        "inj": entry.injury_status or (p.injury_status if p else None) or "",
+        # the entry has its own injury status, but it says NORMAL even for players on the IL
+        "inj": (p.injury_status if p else None) or entry.injury_status or "",
         "starting": entry.lineup_slot_id not in (BENCH_SLOT, IL_SLOT),
     }
 

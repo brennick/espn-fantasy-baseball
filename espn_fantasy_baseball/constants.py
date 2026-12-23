@@ -48,7 +48,7 @@ LINEUP_SLOT_LABELS: dict[int, str] = {
 
 POSITION_LABELS: dict[int, str] = {
     1: "SP", 2: "C", 3: "1B", 4: "2B", 5: "3B", 6: "SS",
-    7: "OF", 8: "DH", 9: "SP", 10: "RP", 11: "SP/RP",
+    7: "LF", 8: "CF", 9: "RF", 10: "DH", 11: "RP",
 }
 
 
@@ -72,33 +72,31 @@ UNAVAILABLE_INJURY_STATUSES = frozenset({
 })
 
 
-# Verified against live FLB response bodies (2026). The previously-shipped map had
-# TB/SLG/OBP/OPS/R/RBI/K mislabeled; these are corrected (some counting-stat ids
-# are inferred from the league's scoring weights).
+# ESPN doesn't document these ids and lists elsewhere disagree. They were checked against
+# ESPN's own responses: sums that have to add up (8 = total bases, 17 = on-base percentage
+# only if 10 is walks) and the published 2025 seasons of a few hitters for the rest.
 BATTING_STAT_LABELS: dict[int, str] = {
     0: "AB", 1: "H", 2: "AVG", 3: "2B", 4: "3B", 5: "HR",
-    7: "BB", 8: "TB", 9: "SLG", 11: "SB", 17: "OBP", 18: "OPS",
-    20: "RBI", 21: "R", 27: "K",
+    7: "1B", 8: "TB", 9: "SLG", 10: "BB", 11: "IBB", 17: "OBP", 18: "OPS",
+    20: "R", 21: "RBI", 23: "SB", 27: "K",
 }
 
 # Batting stat ids for a hitter's headline line.
 STAT_AVG = 2
 STAT_HR = 5
-STAT_SB = 11
 STAT_OBP = 17
 STAT_OPS = 18
-STAT_RBI = 20
-STAT_R = 21
+STAT_R = 20
+STAT_RBI = 21
+STAT_SB = 23
 
-# Verified against live FLB response bodies (2026). Note stat 34 is OUTS
-# recorded — innings pitched is OUTS/3. The previously-shipped map had ERA/HR/ER
-# mislabeled; these are the corrected ids.
+# Checked the same way. Stat 34 is OUTS recorded — innings pitched is OUTS/3.
 PITCHING_STAT_LABELS: dict[int, str] = {
     32: "GP", 33: "GS", 34: "OUTS", 35: "BF", 36: "P",
     37: "H", 38: "OBA", 39: "BB", 40: "IBB", 41: "WHIP",
     42: "HBP", 45: "ER", 46: "HR", 47: "ERA", 48: "K",
-    53: "W", 54: "L", 55: "WPCT", 56: "SV", 57: "SVO",
-    58: "BS", 59: "HLD", 63: "QS", 82: "K/BB",
+    53: "W", 54: "L", 55: "WPCT", 56: "SVO", 57: "SV",
+    58: "BS", 59: "SV%", 60: "HLD", 63: "QS", 82: "K/BB",
 }
 
 # Stat ids needed to compute a pitcher's headline line.
