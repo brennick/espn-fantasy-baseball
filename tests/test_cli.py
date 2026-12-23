@@ -40,6 +40,36 @@ def test_optimize_is_a_preview_until_apply(fb, league):
     assert league.posted == []
 
 
+@pytest.mark.parametrize("already_changed", [
+    [],
+    [(97, 111, 5), (97, 106, 16)],  # two outfielders already swapped from day 97 on
+    [(98, 111, 5), (98, 106, 16)],
+])
+def test_apply_makes_the_previewed_changes(fb, league, already_changed):
+    league.moves = already_changed
+    preview = json.loads(fb("optimize", "--days", "3", "--json")[1])["periods"]
+    _, out, _ = fb("optimize", "--days", "3", "--apply", "--yes")
+    planned = {day["scoring_period_id"]: day["moves"] for day in preview if day["moves"]}
+    sent = {
+        body["scoringPeriodId"]: [
+            [i["playerId"], i["fromLineupSlotId"], i["toLineupSlotId"]] for i in body["items"]]
+        for body in league.posted
+    }
+    assert sent == planned
+    # the result names what was changed on each day
+    applied = out.split("Result")[1]
+    for day in preview:
+        assert all(change["name"] in applied for change in day["changes"])
+
+
+def test_preview_adds_no_moves_to_a_day_that_is_already_right(fb, league):
+    # day 96 needs changes, and day 97 already has the ones it needs
+    league.moves = [(97, 110, 2), (97, 103, 16)]
+    days = json.loads(fb("optimize", "--days", "2", "--json")[1])["periods"]
+    assert len(days[0]["moves"]) == 4
+    assert days[1]["moves"] == []
+
+
 def test_applying_twice_changes_nothing_the_second_time(fb, league):
     code, out, _ = fb("optimize", "--days", "3", "--apply", "--yes")
     assert code == 0
@@ -155,3 +185,32 @@ def test_connection_problems_are_reported(fb, league, monkeypatch, respond, mess
     code, _, err = fb(*command.split())
     assert code == 1
     assert message in err
+
+
+@pytest.mark.parametrize("command", [
+    "playoff-odds --sims 0",
+    "playoff-odds --sims -5",
+    "optimize --days 0",
+    "streamers --days -1",
+    "trade-eval --send Plimpton",
+    "trade --to 2 --send 101",
+    "trade --to 2 --send Plimpton --receive 204",
+])
+def test_bad_arguments_are_refused(fb, league, command):
+    with pytest.raises(SystemExit) as error:
+        fb(*command.split())
+    assert error.value.code == 2
+
+
+def test_a_bid_needs_a_waiver_claim(fb, league):
+    code, out, err = fb("add", "Halvorsen", "--bid", "12", "--dry-run")
+    assert (code, out) == (2, "")
+    assert "--waiver" in err
+
+
+def test_no_playoff_odds_before_the_first_week_is_over(fb, league):
+    for game in league.schedule:
+        game["winner"] = "UNDECIDED"
+    code, out, err = fb("playoff-odds")
+    assert (code, out) == (1, "")
+    assert "no finished weeks" in err

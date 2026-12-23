@@ -2,7 +2,7 @@
   <img src="docs/logo.svg" width="88" alt="Logo: a baseball infield with one base lit up">
   <h1>espn-fantasy-baseball</h1>
   <p>A command line and Python client that runs an ESPN fantasy baseball team: it sets lineups, finds pitchers to pick up and works out your playoff odds.</p>
-  <img src="docs/optimize.png" width="660" alt="Terminal output of the optimize command for three days. Each day lists the lineup changes, such as a bench hitter moving to second base, and the pitchers due to start. It ends with 4 projected starts out of a limit of 7, and says nothing was sent.">
+  <img src="docs/optimize.png" width="660" alt="Terminal output of the optimize command for three days. Each day lists the lineup changes, such as a bench hitter moving to second base, and the pitchers due to start. The second day needs no changes. It ends with 4 projected starts out of a limit of 7 and a note that this was a dry run.">
 </div>
 
 In ESPN fantasy baseball you set a lineup every day. Teams have days off, starting pitchers go every fifth day or so, and many leagues limit how many starts you can use in a week. `fb optimize` plans the days ahead and shows you the changes. Add `--apply` and it makes them.
@@ -22,7 +22,7 @@ python -m demo optimize --days 3
 python -m demo playoff-odds
 ```
 
-`python -m demo` runs the real `fb` command against a made-up league in [demo.py](demo.py), with no network. Every `fb` command below works there except waiver claims, trades and add/drops, which it only previews.
+`python -m demo` runs the real `fb` command against a made-up league in [demo.py](demo.py), with no network. Every `fb` command below works there, but the made-up league only accepts lineup changes, so use `--dry-run` with `add`, `drop` and `trade`.
 
 <img src="docs/playoff-odds.png" width="660" alt="Terminal output of the playoff-odds command: eight made-up teams with their records, average points and chance of making the playoffs, from 99.3% down to 0.0%.">
 
@@ -63,7 +63,7 @@ fb add "Closer" --waiver --bid 12
 fb trade --to 7 --send 101 --receive 204
 ```
 
-Each of these prints the request it is about to send and asks first. `--dry-run` stops there and `--yes` skips the question. If a name matches more than one player it lists them and does nothing. Trades take player ids, which `fb roster` shows.
+Each of these prints the request it is about to send and asks first. `--dry-run` stops there and `--yes` skips the question. If a name matches more than one player it lists them and does nothing. Trades take player ids, which `fb roster` shows, or `fb roster --team 7` for the other team.
 
 | Change | Tried on a real league? |
 |---|---|
@@ -87,6 +87,8 @@ Each of these prints the request it is about to send and asks first. `--dry-run`
 - It only replaces a starter who isn't playing. If a better hitter is on your bench and both play, it leaves your lineup alone. Season projections say little about a single day.
 - Pitchers due to start come first, then relievers whose team plays, then everyone else.
 - If you have more starts than the league allows, it keeps the ones worth the most projected points per start.
+
+The preview assumes that ESPN carries a change forward to the days after it. `--apply` changes one day at a time, reads the next day again before planning it, and prints what it changed.
 
 **Playoff odds** play out the rest of the regular season 10,000 times. Each team's weekly score is drawn from a normal distribution based on its finished weeks. The current week keeps the points already scored and only draws the days that are left.
 

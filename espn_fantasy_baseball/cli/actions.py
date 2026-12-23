@@ -238,6 +238,15 @@ def _roster_state(client: EspnFantasyBaseball, team_id: int, sp: int):
     return players, current_slot, quality, names
 
 
+def _changes(moves, names) -> list[dict[str, Any]]:
+    """Lineup moves in the form the CLI prints."""
+    return [
+        {"player_id": pid, "name": names.get(pid, str(pid)),
+         "from": slot_label(frm), "to": slot_label(to)}
+        for pid, frm, to in moves
+    ]
+
+
 def _summarize_day(opt, index, sp, players, names, target, moves):
     starters = [p for p in players if target[p.id] not in (opt.BENCH, opt.IL)]
 
@@ -247,11 +256,6 @@ def _summarize_day(opt, index, sp, players, names, target, moves):
             return opt.pitcher_value(p, status) > 0
         return status["plays"]
 
-    changes = [
-        {"player_id": pid, "name": names.get(pid, str(pid)),
-         "from": slot_label(frm), "to": slot_label(to)}
-        for pid, frm, to in moves
-    ]
     probable_starts = [
         names[p.id] for p in starters
         if target[p.id] in PITCHER_SLOTS and starter_status(p, index, sp)["status"] == PROBABLE
@@ -259,7 +263,7 @@ def _summarize_day(opt, index, sp, players, names, target, moves):
     return {
         "scoring_period_id": sp,
         "moves": moves,
-        "changes": changes,
+        "changes": _changes(moves, names),
         "starters_playing": sum(map(is_playing, starters)),
         "probable_sp_started": probable_starts,
     }
@@ -300,10 +304,11 @@ def optimize_week(
 ) -> dict[str, Any]:
     """Preview optimal lineups for the next ``days`` scoring periods (no writes).
 
-    Reads each day's *actual* roster state (the same logic ``apply_optimization``
-    uses), so the preview matches what an apply would do — your daily lineups are
-    set independently, so simulating carry-forward instead would show phantom
-    moves for days that are already optimal. Respects the league's SP-start cap.
+    ESPN keeps a lineup for every day, and a change to one day carries forward to later
+    ones. So each day is planned from ESPN's lineup for it, with the moves already
+    planned for earlier days on top. ``apply_optimization`` reads each day again after
+    changing the one before, so it follows whatever ESPN really did.
+    Respects the league's SP-start cap.
     """
     from espn_fantasy_baseball.cli import optimize as opt
     from espn_fantasy_baseball.cli import stats
@@ -321,8 +326,10 @@ def optimize_week(
     )
 
     periods: list[dict[str, Any]] = []
+    planned: dict[int, int] = {}  # player -> slot, from the days planned so far
     for sp in week:
-        players, current_slot, quality, names = _roster_state(client, team_id, sp)
+        players, on_espn, quality, names = _roster_state(client, team_id, sp)
+        current_slot = {**on_espn, **planned}
         target = opt.optimize_period(
             players, current_slot, slot_counts, index, sp,
             quality=lambda p, q=quality: q.get(p.id, 0.0),
@@ -332,6 +339,7 @@ def optimize_week(
         per = _summarize_day(opt, index, sp, players, names, target, moves)
         per["future"] = sp != current
         periods.append(per)
+        planned.update({pid: to for pid, _, to in moves})
     return {
         "team_id": team_id, "start_period": start, "days": days,
         "start_cap": cap, "projected_starts": total_starts, "periods": periods,
@@ -367,7 +375,7 @@ def apply_optimization(
 
     results = []
     for sp in week:
-        players, current_slot, quality, _ = _roster_state(client, team_id, sp)
+        players, current_slot, quality, names = _roster_state(client, team_id, sp)
         target = opt.optimize_period(
             players, current_slot, slot_counts, index, sp,
             quality=lambda p, q=quality: q.get(p.id, 0.0),
@@ -379,7 +387,8 @@ def apply_optimization(
             continue
         try:
             client.set_lineup(team_id, moves, scoring_period_id=sp, future=sp != current)
-            results.append({"scoring_period_id": sp, "status": "ok", "moves": len(moves)})
+            results.append({"scoring_period_id": sp, "status": "ok", "moves": len(moves),
+                            "changes": _changes(moves, names)})
         except Exception as e:  # noqa: BLE001 — surface ESPN's message per day, keep going
             results.append({"scoring_period_id": sp, "status": "FAILED", "error": str(e)[-200:]})
     return results
@@ -557,7 +566,8 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
     Builds a Normal(mean, std) weekly-score model per team from completed
     matchups, simulates every remaining regular-season matchup ``sims`` times,
     ranks each simulated season by win pct (points-for tiebreak), and counts how
-    often each team lands in a playoff seed.
+    often each team lands in a playoff seed. Until a week is finished there is
+    nothing to base the model on, and the result is ``{"found": False}``.
 
     The week in progress keeps the points scored so far and simulates the days
     that are left, today included, because ESPN leaves today out of the total
@@ -611,6 +621,9 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
                 (h.team_id, h.total_points or 0.0, a.team_id, a.total_points or 0.0, share_left(m))
             )
 
+    if not any(t["scores"] for t in teams.values()):
+        return {"found": False}
+
     for t in teams.values():
         s = t["scores"]
         t["mean"] = statistics.mean(s) if s else 0.0
@@ -643,7 +656,7 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
         })
     rows.sort(key=lambda r: -r["playoff_pct"])
     return {
-        "sims": sims, "playoff_spots": playoff_n,
+        "found": True, "sims": sims, "playoff_spots": playoff_n,
         "remaining_matchups": len(remaining), "teams": rows,
     }
 

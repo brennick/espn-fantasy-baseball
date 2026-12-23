@@ -257,10 +257,13 @@ def cmd_optimize(args: argparse.Namespace, cfg: config.Config) -> int:
             return 1
         results = actions.apply_optimization(
             c, team_id, start_period=args.period, days=args.days)
+    render.echo("\nResult")
     for r in results:
         render.echo(f"  SP{r['scoring_period_id']}: {r['status']}"
                     + (f" ({r.get('moves')} moves)" if r.get("moves") else "")
                     + (f" — {r.get('error')}" if r.get("error") else ""))
+        for ch in r.get("changes", []):
+            render.echo(f"    {ch['name']:<22} {ch['from']:>4} → {ch['to']}")
     return 1 if any(r["status"] == "FAILED" for r in results) else 0
 
 
@@ -319,6 +322,9 @@ def cmd_playoff_odds(args: argparse.Namespace, cfg: config.Config) -> int:
     if args.json:
         render.echo(render.as_json(data))
         return 0
+    if not data["found"]:
+        render.warn("no finished weeks yet, so there are no scores to base the odds on")
+        return 1
     render.echo(render.heading(
         f"Playoff odds — top {data['playoff_spots']} make it, "
         f"{data['remaining_matchups']} matchups left, {data['sims']} sims"))
@@ -500,6 +506,9 @@ def cmd_bench(args: argparse.Namespace, cfg: config.Config) -> int:
 
 
 def cmd_add(args: argparse.Namespace, cfg: config.Config) -> int:
+    if args.bid and not args.waiver:
+        render.warn("--bid only applies to a waiver claim, so it needs --waiver")
+        return 2
     return _add_drop(args, cfg, add=args.player, drop=args.drop)
 
 
@@ -585,6 +594,12 @@ def _emit(args: argparse.Namespace, data: Any, render_fn) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _positive(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, 1 or more")
+    return int(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fb", description="ESPN Fantasy Baseball CLI")
     p.add_argument("--league", type=int, help="override configured league id")
@@ -626,13 +641,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="show probable-starter (P) status for pitchers")
 
     opp = add("optimize", cmd_optimize, "optimize lineups for the next N days")
-    opp.add_argument("--days", type=int, default=7, help="how many days to optimize (default 7)")
+    opp.add_argument("--days", type=_positive, default=7,
+                     help="how many days to optimize (default 7)")
     opp.add_argument("--period", type=int, help="start scoring period (default: tomorrow)")
     opp.add_argument("--apply", action="store_true", help="execute the moves (default: dry-run)")
     opp.add_argument("--yes", action="store_true", help="skip confirmation when applying")
 
     stp = add("streamers", cmd_streamers, "rank free-agent SPs by starts and points per start")
-    stp.add_argument("--days", type=int, default=7, help="window length (default 7)")
+    stp.add_argument("--days", type=_positive, default=7, help="window length (default 7)")
     stp.add_argument("--period", type=int, help="start scoring period (default: tomorrow)")
     stp.add_argument("--limit", type=int, default=120, help="free-agent scan size")
     stp.add_argument("--top", type=int, default=15, help="how many to show")
@@ -653,11 +669,13 @@ def build_parser() -> argparse.ArgumentParser:
     add("injuries", cmd_injuries, "rostered players who are hurt / IL / day-to-day")
 
     tep = add("trade-eval", cmd_trade_eval, "evaluate a proposed trade by projected value")
-    tep.add_argument("--send", nargs="+", default=[], help="players you'd give up (id or name)")
-    tep.add_argument("--receive", nargs="+", default=[], help="players you'd get (id or name)")
+    tep.add_argument("--send", nargs="+", required=True,
+                     help="players you'd give up (id or name)")
+    tep.add_argument("--receive", nargs="+", required=True,
+                     help="players you'd get (id or name)")
 
     pop = add("playoff-odds", cmd_playoff_odds, "Monte-Carlo playoff probabilities")
-    pop.add_argument("--sims", type=int, default=10000, help="simulations (default 10000)")
+    pop.add_argument("--sims", type=_positive, default=10000, help="simulations (default 10000)")
 
     add("schedule", cmd_schedule, "full league schedule")
 
@@ -709,8 +727,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     trp = add("trade", cmd_trade, "propose a trade", parents=[write_parent])
     trp.add_argument("--to", type=int, required=True, help="other team id")
-    trp.add_argument("--send", nargs="+", type=int, default=[], help="player ids you give up")
-    trp.add_argument("--receive", nargs="+", type=int, default=[], help="player ids you receive")
+    trp.add_argument("--send", nargs="+", type=int, required=True,
+                     help="player ids you give up")
+    trp.add_argument("--receive", nargs="+", type=int, required=True,
+                     help="player ids you receive")
 
     return p
 
