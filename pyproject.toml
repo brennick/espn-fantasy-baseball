@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "espn-fantasy-baseball"
 version = "0.1.0"
-description = "Typed read-only SDK for ESPN Fantasy Baseball"
+description = "Typed Python client and command line for ESPN Fantasy Baseball"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Conner Brennick" }]

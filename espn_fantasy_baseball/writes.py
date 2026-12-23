@@ -10,11 +10,10 @@ changes, ``FREEAGENT`` for add/drop, ``WAIVER`` for FAAB/priority claims,
 dicts so the exact payload is visible (the CLI prints it under ``--dry-run``)
 and unit-testable without hitting the network.
 
-NOTE ON VERIFICATION: these payload shapes follow ESPN's documented web-app
-protocol but have not yet been confirmed against a live transaction for this
-project (the captured HAR contained no write requests). Treat the first real
-write as a verification step — see ``scripts/capture_write.py``. ESPN responds
-to a malformed body with HTTP 400 and an empty response body.
+NOTE ON VERIFICATION: ``ROSTER``, ``FUTURE_ROSTER`` and ``FREEAGENT`` have been
+confirmed against live transactions. ``WAIVER`` and ``TRADE_PROPOSAL`` follow the
+same shape but have not been sent yet. Treat the first real one as a test, and
+compare it with a capture using ``scripts/inspect_writes.py``.
 """
 
 from __future__ import annotations

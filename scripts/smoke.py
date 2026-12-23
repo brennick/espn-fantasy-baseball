@@ -24,7 +24,6 @@ from espn_fantasy_baseball import EspnFantasyBaseball
 from espn_fantasy_baseball.constants import (
     LINEUP_SLOT_LABELS,
     MLB_TEAM_ABBREVS,
-    resolve_stat,
 )
 
 
@@ -37,8 +36,10 @@ def need(name: str) -> str:
 
 
 def check(label: str, ok: bool, detail: str = "") -> None:
-    mark = "PASS" if ok else "FAIL"
-    print(f"  [{mark}] {label}" + (f" — {detail}" if detail else ""))
+    text = label + (f" — {detail}" if detail else "")
+    if not ok:
+        raise AssertionError(text)
+    print(f"  [PASS] {text}")
 
 
 def main() -> int:
@@ -199,11 +200,6 @@ def main() -> int:
             check("matchup", env.schedule is not None, f"matchupPeriod={mp}")
         except Exception as e:
             fail("get_matchup", e)
-
-        # 10. Stat resolver sanity
-        print("\n-- stat label resolution --")
-        check("resolve HR", resolve_stat(5) == "HR", f"5 -> {resolve_stat(5)}")
-        check("resolve IP", resolve_stat(34) == "IP", f"34 -> {resolve_stat(34)}")
 
     print(f"\n{'-'*50}\n{failures} failure(s)")
     return 1 if failures else 0

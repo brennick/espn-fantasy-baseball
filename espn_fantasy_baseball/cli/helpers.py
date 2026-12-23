@@ -124,13 +124,9 @@ def resolve_player(client: EspnFantasyBaseball, query: str) -> Resolution:
     """
     if query.isdigit():
         return Resolution(query, [{"player_id": int(query), "name": query}])
-    try:
-        index = client.get_all_players()
-    except Exception:
-        return Resolution(query, [])
     rows = [
         {"player_id": e.get("id"), "name": e.get("fullName") or e.get("name") or ""}
-        for e in index
+        for e in client.get_all_players()
         if isinstance(e, dict) and e.get("id") is not None
     ]
     matches = _match_rows(rows, query)

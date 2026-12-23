@@ -1,4 +1,4 @@
-"""HTTP client for ESPN Fantasy Baseball read APIs."""
+"""HTTP client for the ESPN Fantasy Baseball API."""
 
 from __future__ import annotations
 
@@ -42,10 +42,10 @@ DEFAULT_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 
 class EspnFantasyBaseball:
-    """Typed read-only client for ESPN Fantasy Baseball.
+    """Typed client for ESPN Fantasy Baseball.
 
     For a private league, pass `swid` and `espn_s2` (found in browser cookies).
-    Public leagues need neither.
+    Reading a public league needs neither. Changing anything needs both.
     """
 
     LM_READS = "https://lm-api-reads.fantasy.espn.com"
@@ -353,9 +353,12 @@ class EspnFantasyBaseball:
         resp = self._client.post(url, json=body, headers={"Content-Type": "application/json"})
         if resp.status_code >= 400:
             detail = resp.text[:500] if resp.text else "<empty body>"
-            raise httpx.HTTPStatusError(
+            message = (
                 f"{resp.status_code} {resp.reason_phrase} for {resp.request.url}\n"
-                f"request body: {body}\nresponse body: {detail}",
+                f"request body: {body}\nresponse body: {detail}"
+            )
+            raise httpx.HTTPStatusError(
+                message.replace(self.swid, "<your SWID>"),  # it is one of the sign-in cookies
                 request=resp.request,
                 response=resp,
             )

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
+
+import demo
 
 READS = [
     "whoami", "league", "teams", "standings", "roster --starts", "probables --free-agents",
@@ -98,3 +101,56 @@ def test_roster_starts_with_the_catcher_and_shows_injuries(fb):
 
 def test_matchup_gives_the_margin_once(fb):
     assert "trails by 41.0 " in fb("matchup")[1]
+
+
+@pytest.mark.parametrize("command", [
+    "move Farthingale 2B --dry-run",
+    "move Farthingale 2B --yes",
+    "add Halvorsen --drop Tillery --dry-run",
+    "add Halvorsen --drop Tillery --yes",  # the made-up league refuses this one
+    "trade --to 2 --send 101 --receive 204 --dry-run",
+    "trade --to 2 --send 101 --receive 204 --yes",  # and this one
+])
+def test_writes_show_the_request_but_not_your_swid(fb, command):
+    _, out, err = fb(*command.split())
+    assert '"memberId": "<your SWID>"' in out
+    assert demo.SWID.strip("{}") not in out + err
+
+
+def test_failed_apply_exits_nonzero(fb, league, monkeypatch):
+    monkeypatch.setattr(league, "_transaction", lambda body: httpx.Response(409, text="locked"))
+    code, out, _ = fb("optimize", "--days", "1", "--apply", "--yes")
+    assert code == 1
+    assert "FAILED" in out
+
+
+def test_apply_with_json_is_refused(fb, league):
+    code, out, err = fb("optimize", "--apply", "--yes", "--json")
+    assert (code, out) == (2, "")
+    assert "--json" in err
+    assert league.posted == []
+
+
+def test_trade_eval_needs_every_player(fb):
+    code, out, err = fb("trade-eval", "--send", "Plimpton", "--receive", "Ives")
+    assert code == 1
+    assert "Verdict" not in out
+    assert "'Ives'" in err
+
+
+def test_unknown_position_is_an_error(fb):
+    with pytest.raises(SystemExit) as error:
+        fb("freeagents", "--pos", "goalie")
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("respond", "message"), [
+    (lambda request: httpx.Response(401, text="not signed in"), "ESPN API error: 401"),
+    (lambda request: (_ for _ in ()).throw(httpx.ConnectError("no route")), "could not reach ESPN"),
+])
+@pytest.mark.parametrize("command", ["standings", "player Fennimore"])
+def test_connection_problems_are_reported(fb, league, monkeypatch, respond, message, command):
+    monkeypatch.setattr(league, "respond", respond)
+    code, _, err = fb(*command.split())
+    assert code == 1
+    assert message in err

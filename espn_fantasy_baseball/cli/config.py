@@ -6,13 +6,14 @@ Resolution order (highest priority first):
      ``ESPN_TEAM_ID``, ``ESPN_SWID``, ``ESPN_S2``).
   3. The config file at ``~/.config/espn-fantasy-baseball/config.toml``.
 
-The config file may contain the ``espn_s2`` / ``swid`` cookies, so it is written
-with ``0600`` permissions and never printed in full by ``config show``.
+The config file may contain the ``espn_s2`` / ``swid`` cookies, so only its owner can
+read it and ``config show`` never prints them in full.
 """
 
 from __future__ import annotations
 
 import os
+import tempfile
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -84,7 +85,7 @@ def load(
 
 
 def save(cfg: Config) -> Path:
-    """Write a Config to the config file with 0600 permissions."""
+    """Write a Config to the config file, readable only by its owner."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     lines = ["# espn-fantasy-baseball config — contains session cookies, keep private", ""]
     for key in _FIELDS:
@@ -96,8 +97,11 @@ def save(cfg: Config) -> Path:
         else:
             escaped = str(val).replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'{key} = "{escaped}"')
-    CONFIG_PATH.write_text("\n".join(lines) + "\n")
-    CONFIG_PATH.chmod(0o600)
+    # mkstemp creates the file with 0600 permissions, so there is no moment when it is open
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR)
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, CONFIG_PATH)
     return CONFIG_PATH
 
 
@@ -120,6 +124,14 @@ def redacted(cfg: Config) -> dict:
         if val:
             out[key] = f"<set:{len(str(val))} chars>"
     return out
+
+
+def hide_swid(text: str, cfg: Config) -> str:
+    """Mask the SWID cookie, which ESPN uses as the member id in requests and responses."""
+    if not cfg.swid:
+        return text
+    bare = cfg.swid.strip("{}")
+    return text.replace("{" + bare + "}", "<your SWID>").replace(bare, "<your SWID>")
 
 
 def require_league(cfg: Config) -> tuple[int, int]:

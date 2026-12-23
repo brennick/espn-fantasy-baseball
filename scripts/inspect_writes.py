@@ -1,28 +1,32 @@
 """Extract ESPN Fantasy *write* requests from a HAR capture.
 
-The read SDK was reverse-engineered from captured traffic; the write payloads
-(lineup / add / drop / waiver / trade) in ``espn_fantasy_baseball/writes.py``
-follow ESPN's documented web-app protocol but have NOT been confirmed against a
-real transaction. This script closes that gap: capture a HAR while performing a
-move in the browser, run it through here, and compare the printed body to what
+Use it to check a payload that ``espn_fantasy_baseball/writes.py`` builds but nobody
+has sent yet (waiver claims and trades): capture a HAR while performing the move in
+the browser, run it through here, and compare the printed body to what
 ``fb <cmd> --dry-run`` produces.
 
 Usage:
     python scripts/inspect_writes.py path/to/capture.har
 
-It prints every POST/PUT/DELETE to a fantasy.espn.com host with its full URL,
-request headers of interest, and request/response bodies — nothing else, so it's
-safe to paste here (it does NOT print cookies).
+It prints every POST/PUT/DELETE to a fantasy.espn.com host with its URL, request
+headers of interest, and request/response bodies. Cookies are left out and member
+ids are masked, because yours is the SWID cookie. A HAR itself is never safe to share.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from urllib.parse import urlparse
 
 INTERESTING_HEADERS = {"content-type", "x-fantasy-filter", "x-fantasy-source"}
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+MEMBER_ID = re.compile(r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}")
+
+
+def show(text: str, limit: int | None = None) -> None:
+    print(MEMBER_ID.sub("<member id>", text)[:limit])
 
 
 def main(path: str) -> int:
@@ -42,20 +46,20 @@ def main(path: str) -> int:
             continue
         hits += 1
         print("=" * 78)
-        print(f"{method}  {url}")
+        show(f"{method}  {url}")
         for h in req.get("headers", []):
             if h["name"].lower() in INTERESTING_HEADERS:
-                print(f"  {h['name']}: {h['value']}")
+                show(f"  {h['name']}: {h['value']}")
         body = req.get("postData", {}).get("text")
         if body:
             try:
                 print("  request body:")
-                print("    " + json.dumps(json.loads(body), indent=2).replace("\n", "\n    "))
+                show("    " + json.dumps(json.loads(body), indent=2).replace("\n", "\n    "))
             except (ValueError, TypeError):
-                print(f"  request body (raw): {body[:1000]}")
+                show(f"  request body (raw): {body}", limit=1000)
         resp = e.get("response", {}).get("content", {}).get("text")
         if resp:
-            print(f"  response body: {resp[:600]}")
+            show(f"  response body: {resp}", limit=600)
     if not hits:
         print("No fantasy write requests found in this HAR.")
         print("Make sure you performed an actual roster move while recording,")

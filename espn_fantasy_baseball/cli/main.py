@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 
+from espn_fantasy_baseball import writes
 from espn_fantasy_baseball.cli import actions, config, render
 from espn_fantasy_baseball.cli.helpers import SLOT_BY_NAME, resolve_player_id
 from espn_fantasy_baseball.client import EspnFantasyBaseball
@@ -58,10 +59,14 @@ def _show_candidates(plan: dict[str, Any]) -> None:
         render.warn(f"    {c['player_id']}  {c['name']}")
 
 
-def _show_payload(plan: dict[str, Any]) -> None:
-    """Print the exact transaction body that will be POSTed to ESPN."""
+def _show_payload(payload: dict[str, Any], cfg: config.Config) -> None:
+    """Print the transaction body that will be POSTed to ESPN, with the SWID cookie masked."""
     render.echo("\nrequest payload (POST .../transactions/):")
-    render.echo(render.as_json(plan["payload"]))
+    render.echo(config.hide_swid(render.as_json(payload), cfg))
+
+
+def _show_done(response: dict[str, Any], cfg: config.Config) -> None:
+    render.echo(config.hide_swid(f"done. response: {response}" if response else "done.", cfg))
 
 
 # --------------------------------------------------------------------------- #
@@ -209,6 +214,9 @@ def cmd_optimize(args: argparse.Namespace, cfg: config.Config) -> int:
     team_id = args.team if args.team is not None else config.require_team(cfg)
     if args.apply:
         config.require_auth(cfg)
+        if args.json:
+            render.warn("--json only previews, so it can't be combined with --apply")
+            return 2
     with _client(cfg) as c:
         plan = actions.optimize_week(c, team_id, start_period=args.period, days=args.days)
         if args.json:
@@ -253,7 +261,7 @@ def cmd_optimize(args: argparse.Namespace, cfg: config.Config) -> int:
         render.echo(f"  SP{r['scoring_period_id']}: {r['status']}"
                     + (f" ({r.get('moves')} moves)" if r.get("moves") else "")
                     + (f" — {r.get('error')}" if r.get("error") else ""))
-    return 0
+    return 1 if any(r["status"] == "FAILED" for r in results) else 0
 
 
 def cmd_matchup(args: argparse.Namespace, cfg: config.Config) -> int:
@@ -285,9 +293,11 @@ def cmd_trade_eval(args: argparse.Namespace, cfg: config.Config) -> int:
         data = actions.analyze_trade(c, send=args.send, receive=args.receive)
     if args.json:
         render.echo(render.as_json(data))
-        return 0
-    for unr in data["unresolved"]:
-        render.warn(f"could not resolve {unr!r} — skipped")
+        return 1 if data["unresolved"] else 0
+    if data["unresolved"]:
+        for unr in data["unresolved"]:
+            render.warn(f"no single player matches {unr!r} — use the full name or the id")
+        return 1
 
     def side(label, lines, total):
         render.echo(render.heading(label))
@@ -360,8 +370,7 @@ def cmd_schedule(args: argparse.Namespace, cfg: config.Config) -> int:
 def cmd_freeagents(args: argparse.Namespace, cfg: config.Config) -> int:
     slot_ids = None
     if args.pos:
-        sid = SLOT_BY_NAME.get(args.pos.lower())
-        slot_ids = [sid] if sid is not None else None
+        slot_ids = [SLOT_BY_NAME[args.pos]]
     with _client(cfg) as c:
         rows = actions.free_agents(c, limit=args.limit, slot_ids=slot_ids)
     _emit(args, rows, lambda: render.echo(render.table(
@@ -473,7 +482,7 @@ def cmd_move(args: argparse.Namespace, cfg: config.Config) -> int:
             f"{plan['from_slot']} → {plan['to_slot']}  "
             f"[team {team_id}, scoring period {plan['scoring_period_id']}]"
         )
-        _show_payload(plan)
+        _show_payload(plan["payload"], cfg)
         if args.dry_run:
             render.echo("(dry-run — not sent)")
             return 0
@@ -481,7 +490,7 @@ def cmd_move(args: argparse.Namespace, cfg: config.Config) -> int:
             render.echo("aborted")
             return 1
         resp = actions.execute_move(c, plan)
-    render.echo("done." + (f" response: {resp}" if resp else ""))
+    _show_done(resp, cfg)
     return 0
 
 
@@ -522,7 +531,7 @@ def _add_drop(args: argparse.Namespace, cfg: config.Config, *, add, drop) -> int
         bid = f", bid ${plan['bid']}" if plan["waiver"] else ""
         render.echo(f"{kind}: {'  '.join(desc)}  [team {team_id}, "
                     f"scoring period {plan['scoring_period_id']}{bid}]")
-        _show_payload(plan)
+        _show_payload(plan["payload"], cfg)
         if args.dry_run:
             render.echo("(dry-run — not sent)")
             return 0
@@ -530,32 +539,32 @@ def _add_drop(args: argparse.Namespace, cfg: config.Config, *, add, drop) -> int
             render.echo("aborted")
             return 1
         resp = actions.execute_add_drop(c, plan)
-    render.echo("done." + (f" response: {resp}" if resp else ""))
+    _show_done(resp, cfg)
     return 0
 
 
 def cmd_trade(args: argparse.Namespace, cfg: config.Config) -> int:
     config.require_auth(cfg)
     from_team = args.team if args.team is not None else config.require_team(cfg)
-    send = [int(x) for x in args.send]
-    receive = [int(x) for x in args.receive]
     with _client(cfg) as c:
         sp = args.period or actions.current_scoring_period(c)
         render.echo(
             f"TRADE PROPOSAL from team {from_team} to team {args.to}: "
-            f"send {send} ↔ receive {receive}  [scoring period {sp}]"
+            f"send {args.send} ↔ receive {args.receive}  [scoring period {sp}]"
         )
+        trade = {
+            "from_team_id": from_team, "to_team_id": args.to, "scoring_period_id": sp,
+            "send_player_ids": args.send, "receive_player_ids": args.receive,
+        }
+        _show_payload(writes.trade_transaction(**trade, member_id=c.swid or ""), cfg)
         if args.dry_run:
             render.echo("(dry-run — not sent)")
             return 0
         if not _confirm("Send this trade proposal?", assume_yes=args.yes):
             render.echo("aborted")
             return 1
-        resp = c.propose_trade(
-            from_team_id=from_team, to_team_id=args.to, scoring_period_id=sp,
-            send_player_ids=send, receive_player_ids=receive,
-        )
-    render.echo("done." + (f" response: {resp}" if resp else ""))
+        resp = c.propose_trade(**trade)
+    _show_done(resp, cfg)
     return 0
 
 
@@ -622,7 +631,7 @@ def build_parser() -> argparse.ArgumentParser:
     opp.add_argument("--apply", action="store_true", help="execute the moves (default: dry-run)")
     opp.add_argument("--yes", action="store_true", help="skip confirmation when applying")
 
-    stp = add("streamers", cmd_streamers, "rank free-agent SPs by starts + ERA for the week")
+    stp = add("streamers", cmd_streamers, "rank free-agent SPs by starts and points per start")
     stp.add_argument("--days", type=int, default=7, help="window length (default 7)")
     stp.add_argument("--period", type=int, help="start scoring period (default: tomorrow)")
     stp.add_argument("--limit", type=int, default=120, help="free-agent scan size")
@@ -653,7 +662,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("schedule", cmd_schedule, "full league schedule")
 
     fap = add("freeagents", cmd_freeagents, "browse free agents / waivers")
-    fap.add_argument("--pos", help="filter by slot (e.g. SP, RP, OF, 1B)")
+    fap.add_argument("--pos", type=str.lower, choices=SLOT_BY_NAME, metavar="SLOT",
+                     help="filter by slot (e.g. SP, RP, OF, 1B)")
     fap.add_argument("--limit", type=int, default=25)
 
     pp = add("player", cmd_player, "stat line + outlook + recent news")
@@ -699,8 +709,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     trp = add("trade", cmd_trade, "propose a trade", parents=[write_parent])
     trp.add_argument("--to", type=int, required=True, help="other team id")
-    trp.add_argument("--send", nargs="+", default=[], help="player ids you give up")
-    trp.add_argument("--receive", nargs="+", default=[], help="player ids you receive")
+    trp.add_argument("--send", nargs="+", type=int, default=[], help="player ids you give up")
+    trp.add_argument("--receive", nargs="+", type=int, default=[], help="player ids you receive")
 
     return p
 
@@ -720,6 +730,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except httpx.HTTPStatusError as e:
         render.warn(f"ESPN API error: {e}")
+        return 1
+    except httpx.TransportError as e:
+        render.warn(f"could not reach ESPN: {e or type(e).__name__}")
         return 1
     except KeyboardInterrupt:
         return 130
