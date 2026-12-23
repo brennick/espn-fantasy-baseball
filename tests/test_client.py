@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
 from espn_fantasy_baseball import EspnFantasyBaseball, FantasyFilter
+from espn_fantasy_baseball.cli import actions
 
 
 def test_get_settings_builds_correct_url(httpx_mock: HTTPXMock):
@@ -79,6 +81,16 @@ def test_get_free_agents_convenience(httpx_mock: HTTPXMock):
     body = req.headers["x-fantasy-filter"]
     assert "sortPercOwned" in body
     assert "sortDraftRanks" in body
+
+
+def test_team_names_are_not_shared_between_clients():
+    def names(name: str) -> dict:
+        body = {"teams": [{"id": 1, "name": name}]}
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+        return actions._team_names(EspnFantasyBaseball(1, 2026, transport=transport))
+
+    # A freed client's id is reused almost at once, so a cache keyed by id goes stale.
+    assert [names(f"League {i}")[1] for i in range(20)] == [f"League {i}" for i in range(20)]
 
 
 @pytest.fixture

@@ -8,6 +8,7 @@ MCP server (or any other caller) can consume the same return values directly.
 from __future__ import annotations
 
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from espn_fantasy_baseball import writes
 from espn_fantasy_baseball.cli.helpers import (
@@ -969,15 +970,17 @@ def execute_add_drop(client: EspnFantasyBaseball, plan: dict[str, Any]) -> dict[
 # internal
 # ----------------------------------------------------------------------- #
 
-_TEAM_NAME_CACHE: dict[int, dict[int | None, str]] = {}
+# keyed by the client itself, so an entry goes away when its client does
+_TEAM_NAME_CACHE: WeakKeyDictionary[EspnFantasyBaseball, dict[int | None, str]] = (
+    WeakKeyDictionary()
+)
 
 
 def _team_names(client: EspnFantasyBaseball) -> dict[int | None, str]:
-    key = id(client)
-    if key not in _TEAM_NAME_CACHE:
+    if client not in _TEAM_NAME_CACHE:
         env = client.get_teams()
-        _TEAM_NAME_CACHE[key] = {t.id: team_label(t) for t in (env.teams or [])}
-    return _TEAM_NAME_CACHE[key]
+        _TEAM_NAME_CACHE[client] = {t.id: team_label(t) for t in (env.teams or [])}
+    return _TEAM_NAME_CACHE[client]
 
 
 def stat_line(stats: dict[str, float] | None) -> str:
