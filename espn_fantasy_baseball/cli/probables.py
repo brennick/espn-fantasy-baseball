@@ -30,14 +30,13 @@ def build_game_index(client: EspnFantasyBaseball) -> dict[int, dict[str, list[di
     return {t.id: (t.pro_games_by_scoring_period or {}) for t in sched.teams if t.id is not None}
 
 
-def team_game(
+def team_games(
     index: dict[int, dict[str, list[dict]]], pro_team_id: int | None, scoring_period_id: int
-) -> dict | None:
-    """The pro game a team plays in a scoring period (or None if off that day)."""
+) -> list[dict]:
+    """The games a team plays in a scoring period: none on a day off, two in a doubleheader."""
     if pro_team_id is None:
-        return None
-    games = (index.get(pro_team_id) or {}).get(str(scoring_period_id)) or []
-    return games[0] if games else None
+        return []
+    return (index.get(pro_team_id) or {}).get(str(scoring_period_id)) or []
 
 
 def is_pitcher(player: Player) -> bool:
@@ -65,13 +64,14 @@ def starter_status(
     Returns ``{"status", "opponent", "game_id", "plays"}`` where ``status`` is
     "PROBABLE", "NOTSTARTING", or None (team off / not a tracked starter).
     """
-    game = team_game(index, player.pro_team_id, scoring_period_id)
-    if game is None:
+    games = team_games(index, player.pro_team_id, scoring_period_id)
+    if not games:
         return {"status": None, "opponent": "", "game_id": None, "plays": False}
-    gid = str(game.get("id"))
-    status = (player.starter_status_by_pro_game or {}).get(gid)
+    statuses = player.starter_status_by_pro_game or {}
+    # in a doubleheader, report the game he starts
+    game = next((g for g in games if statuses.get(str(g.get("id"))) == PROBABLE), games[0])
     return {
-        "status": status,
+        "status": statuses.get(str(game.get("id"))),
         "opponent": opponent_abbr(game, player.pro_team_id),
         "game_id": game.get("id"),
         "plays": True,

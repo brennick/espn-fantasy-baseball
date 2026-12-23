@@ -38,3 +38,12 @@ def test_starter_status_team_off():
 def test_status_badge_notstarting():
     assert probables.status_badge("NOTSTARTING", True) == "NS"
     assert probables.status_badge(None, True) == ""  # plays, no starter signal
+
+
+def test_doubleheader_uses_the_game_he_starts():
+    index = {12: {"76": [{"id": 1, "homeProTeamId": 12, "awayProTeamId": 1},
+                         {"id": 2, "homeProTeamId": 12, "awayProTeamId": 1}]}}
+    p = Player(id=2, pro_team_id=12, eligible_slots=[13, 14],
+               starter_status_by_pro_game={"2": "PROBABLE"})
+    st = probables.starter_status(p, index, 76)
+    assert (st["status"], st["game_id"]) == ("PROBABLE", 2)

@@ -64,18 +64,12 @@ class StatSplitType(IntEnum):
     LAST_30 = 3
 
 
-class InjuryStatus(str):
-    ACTIVE = "ACTIVE"
-    NORMAL = "NORMAL"
-    DAY_TO_DAY = "DAY_TO_DAY"
-    FIFTEEN_DAY_IL = "FIFTEEN_DAY_IL"
-    SIXTY_DAY_IL = "SIXTY_DAY_IL"
-    SEVEN_DAY_IL = "SEVEN_DAY_IL"
-    TEN_DAY_IL = "TEN_DAY_IL"
-    OUT = "OUT"
-    SUSPENSION = "SUSPENSION"
-    BEREAVEMENT = "BEREAVEMENT"
-    PATERNITY = "PATERNITY"
+# `player.injuryStatus` values that mean he won't play. Players who are DAY_TO_DAY,
+# QUESTIONABLE, DOUBTFUL or PROBABLE still might. ESPN writes "DL" where MLB now says IL.
+UNAVAILABLE_INJURY_STATUSES = frozenset({
+    "OUT", "SEVEN_DAY_DL", "TEN_DAY_DL", "FIFTEEN_DAY_DL", "SIXTY_DAY_DL", "INJURY_RESERVE",
+    "SUSPENSION", "BEREAVEMENT", "PATERNITY", "RESERVE_RETIRED",
+})
 
 
 # Verified against live FLB response bodies (2026). The previously-shipped map had

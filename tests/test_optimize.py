@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import demo
+from espn_fantasy_baseball.cli import actions
 from espn_fantasy_baseball.cli import optimize as opt
 from espn_fantasy_baseball.models import Player
 
@@ -16,7 +18,7 @@ def _p(pid, slots, team=1):
 
 def test_expand_hitting_slots():
     assert opt.expand_hitting_slots(SLOT_COUNTS) == [0, 1, 2, 3, 4, 5, 5, 5, 12]
-    assert opt.num_pitcher_slots(SLOT_COUNTS) == 7
+    assert opt.expand_pitching_slots(SLOT_COUNTS) == [13] * 7
 
 
 def test_probable_starter_pulled_off_bench():
@@ -54,7 +56,7 @@ def test_reliever_starts_over_non_probable_sp():
     # neither has a PROBABLE entry; both teams play
     current = {1: 16, 2: 13}  # SP currently starting, RP benched
     target = opt.optimize_period([rp, sp], current, {"13": 1, "16": 4}, index, 10)
-    assert target[1] == opt.P_SLOT   # reliever starts
+    assert target[1] == 13   # reliever starts
     assert target[2] == opt.BENCH    # dead SP benched
 
 
@@ -67,7 +69,7 @@ def test_probable_sp_beats_reliever():
         2: {"10": [{"id": 200, "homeProTeamId": 2, "awayProTeamId": 9}]},
     }
     target = opt.optimize_period([probable_sp, rp], {1: 16, 2: 16}, {"13": 1, "16": 4}, index, 10)
-    assert target[1] == opt.P_SLOT  # probable starter wins the lone slot
+    assert target[1] == 13  # probable starter wins the lone slot
 
 
 def test_diff_moves_only_real_changes():
@@ -94,7 +96,7 @@ def test_exclude_from_start_benches_capped_pitcher():
         [sp1, sp2], current, {"13": 1, "16": 4}, index, 10, exclude_from_start={1}
     )
     assert target[1] == opt.BENCH   # capped out
-    assert target[2] == opt.P_SLOT  # the other probable starts
+    assert target[2] == 13  # the other probable starts
 
 
 def test_il_players_pinned():
@@ -102,3 +104,77 @@ def test_il_players_pinned():
     current = {1: 17}
     target = opt.optimize_period([il_player], current, {"13": 7, "17": 3}, {1: {}}, 10)
     assert target[1] == 17  # stays on IL
+
+
+# Two MLB teams, 1 and 2, that both play on day 10.
+BOTH_PLAY = {
+    1: {"10": [{"id": 100, "homeProTeamId": 1, "awayProTeamId": 9}]},
+    2: {"10": [{"id": 200, "homeProTeamId": 2, "awayProTeamId": 8}]},
+}
+
+
+def test_leagues_with_separate_sp_and_rp_slots():
+    counts = {"0": 1, "13": 1, "14": 2, "15": 1, "16": 4}
+    pitchers = [
+        Player(id=1, eligible_slots=[13, 14], pro_team_id=1),  # in SP, not starting
+        Player(id=2, eligible_slots=[13, 14], pro_team_id=1),  # in SP, not starting
+        Player(id=3, eligible_slots=[13, 15], pro_team_id=1),  # in RP
+        Player(id=4, eligible_slots=[13, 15], pro_team_id=2),  # in P
+        Player(id=5, eligible_slots=[13, 14], pro_team_id=2,   # on the bench, starting
+               starter_status_by_pro_game={"200": "PROBABLE"}),
+    ]
+    current = {1: 14, 2: 14, 3: 15, 4: 13, 5: 16}
+    target = opt.optimize_period(pitchers, current, counts, BOTH_PLAY, 10)
+    assert target[5] == 14                         # the starter takes an SP slot
+    assert (target[3], target[4]) == (15, 13)      # both relievers stay where they were
+    assert sorted((target[1], target[2])) == [14, 16]
+
+
+def test_injured_starter_gives_way_to_a_healthy_bench_player():
+    hurt = _p(1, [2, 12])
+    hurt.injury_status = "FIFTEEN_DAY_DL"
+    healthy = _p(2, [2, 12])
+    target = opt.optimize_period([hurt, healthy], {1: 2, 2: 16}, {"2": 1, "16": 4}, BOTH_PLAY, 10)
+    assert target == {1: opt.BENCH, 2: 2}
+    # questionable players still count as playing
+    hurt.injury_status = "DAY_TO_DAY"
+    target = opt.optimize_period([hurt, healthy], {1: 2, 2: 16}, {"2": 1, "16": 4}, BOTH_PLAY, 10)
+    assert target == {1: 2, 2: opt.BENCH}
+
+
+def test_two_way_player_bats_unless_he_is_starting():
+    counts = {"12": 1, "13": 1, "16": 4}
+    two_way = Player(id=1, eligible_slots=[11, 12, 13, 14], pro_team_id=1)
+    reliever = Player(id=2, eligible_slots=[13, 15], pro_team_id=2)
+    players, current = [two_way, reliever], {1: 12, 2: 13}
+    assert opt.optimize_period(players, current, counts, BOTH_PLAY, 10) == {1: 12, 2: 13}
+
+    two_way.starter_status_by_pro_game = {"100": "PROBABLE"}
+    target = opt.optimize_period(players, current, counts, BOTH_PLAY, 10)
+    assert target == {1: 13, 2: opt.BENCH}
+    # over the limit on starts, he can still bat
+    target = opt.optimize_period(
+        players, current, counts, BOTH_PLAY, 10, exclude_from_start={1})
+    assert target == {1: 12, 2: 13}
+
+
+def test_start_cap_keeps_the_best_starts_by_points_per_start(league, monkeypatch):
+    # a cap of 2 over days 96 to 98, when four of our starters are due to pitch
+    monkeypatch.setattr(demo, "STARTS_PER_DAY", 2 / 7)
+    plan = actions.optimize_week(league.client(), demo.MY_TEAM, days=3)
+    assert (plan["start_cap"], plan["projected_starts"]) == (2, 4)
+    started = [name for day in plan["periods"] for name in day["probable_sp_started"]]
+    by_value = sorted(
+        (p for p in demo.PLAYERS if p.slot is not None and set(p.starts) & {96, 97, 98}),
+        key=lambda p: -p.projected / (p.projected // 14),
+    )
+    assert sorted(started) == sorted(p.name for p in by_value[:2])
+
+
+def test_pitcher_on_the_il_does_not_use_up_a_start(league, monkeypatch):
+    monkeypatch.setattr(demo, "STARTS_PER_DAY", 4 / 7)
+    ace = demo.DemoPlayer(130, "Ozias Pemberton", "Phi", (13, 14), 700, slot=17, starts=(96,))
+    monkeypatch.setattr(demo, "PLAYERS", [*demo.PLAYERS, ace])
+    plan = actions.optimize_week(league.client(), demo.MY_TEAM, days=3)
+    assert (plan["start_cap"], plan["projected_starts"]) == (4, 4)
+    assert sum(len(day["probable_sp_started"]) for day in plan["periods"]) == 4

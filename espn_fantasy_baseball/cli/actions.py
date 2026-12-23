@@ -12,6 +12,7 @@ from weakref import WeakKeyDictionary
 
 from espn_fantasy_baseball import writes
 from espn_fantasy_baseball.cli.helpers import (
+    IL_SLOT,
     SLOT_BY_NAME,
     entry_player,
     entry_row,
@@ -23,6 +24,7 @@ from espn_fantasy_baseball.cli.helpers import (
     team_label,
 )
 from espn_fantasy_baseball.cli.probables import (
+    PITCHER_SLOTS,
     PROBABLE,
     build_game_index,
     is_pitcher,
@@ -236,48 +238,48 @@ def _roster_state(client: EspnFantasyBaseball, team_id: int, sp: int):
     return players, current_slot, quality, names
 
 
-def _summarize_day(opt, index, starter_status, is_pitcher, sp, players, names, target, moves):
-    starters_playing = 0
-    for pid, slot in target.items():
-        if slot in (opt.BENCH, opt.IL):
-            continue
-        p = next((x for x in players if x.id == pid), None)
-        if p and starter_status(p, index, sp)["plays"]:
-            starters_playing += 1
+def _summarize_day(opt, index, sp, players, names, target, moves):
+    starters = [p for p in players if target[p.id] not in (opt.BENCH, opt.IL)]
+
+    def is_playing(p: Player) -> bool:
+        status = opt.day_status(p, index, sp)
+        if target[p.id] in PITCHER_SLOTS:
+            return opt.pitcher_value(p, status) > 0
+        return status["plays"]
+
     changes = [
         {"player_id": pid, "name": names.get(pid, str(pid)),
          "from": slot_label(frm), "to": slot_label(to)}
         for pid, frm, to in moves
     ]
     probable_starts = [
-        names.get(pid) for pid, slot in target.items()
-        if slot == opt.P_SLOT
-        and (p := next((x for x in players if x.id == pid), None))
-        and is_pitcher(p) and starter_status(p, index, sp)["status"] == "PROBABLE"
+        names[p.id] for p in starters
+        if target[p.id] in PITCHER_SLOTS and starter_status(p, index, sp)["status"] == PROBABLE
     ]
     return {
         "scoring_period_id": sp,
         "moves": moves,
         "changes": changes,
-        "starters_playing": starters_playing,
-        "probable_sp_started": [n for n in probable_starts if n],
+        "starters_playing": sum(map(is_playing, starters)),
+        "probable_sp_started": probable_starts,
     }
 
 
 def _blocked_starts(
-    players, index, week, cap, quality_fn
+    players, current_slot, index, week, cap, quality_fn
 ) -> tuple[dict[int, set[int]], int]:
-    """Enforce the weekly SP-start cap: keep the best ``cap`` probable starts,
+    """Enforce the SP-start cap over ``week``: keep the best ``cap`` probable starts,
     block the rest. Returns ({scoring_period: {pitcher_ids_to_bench}}, total_starts).
-    """
-    from espn_fantasy_baseball.cli.probables import is_pitcher, starter_status
 
+    The cap is applied to the days in ``week`` as a whole. Starts already used this
+    matchup week, and where one matchup week ends and the next begins, are not known here.
+    """
     events = []  # (quality, pid, sp)
     for p in players:
-        if not is_pitcher(p):
+        if not is_pitcher(p) or current_slot.get(p.id) == IL_SLOT:
             continue
         for sp in week:
-            if starter_status(p, index, sp)["status"] == "PROBABLE":
+            if starter_status(p, index, sp)["status"] == PROBABLE:
                 events.append((quality_fn(p), p.id, sp))
     total = len(events)
     if cap is None or total <= cap:
@@ -305,7 +307,6 @@ def optimize_week(
     """
     from espn_fantasy_baseball.cli import optimize as opt
     from espn_fantasy_baseball.cli import stats
-    from espn_fantasy_baseball.cli.probables import build_game_index, is_pitcher, starter_status
 
     current = current_scoring_period(client)
     start = start_period or (current + 1)
@@ -314,9 +315,9 @@ def optimize_week(
     index = build_game_index(client)
     cap = stats.start_cap(client)
 
-    roster_players, _, _, _ = _roster_state(client, team_id, start)
+    roster_players, start_slots, _, _ = _roster_state(client, team_id, start)
     blocked, total_starts = _blocked_starts(
-        roster_players, index, week, cap, stats.pitcher_quality
+        roster_players, start_slots, index, week, cap, stats.pitcher_quality
     )
 
     periods: list[dict[str, Any]] = []
@@ -328,9 +329,7 @@ def optimize_week(
             exclude_from_start=blocked.get(sp, set()),
         )
         moves = opt.diff_moves(current_slot, target)
-        per = _summarize_day(
-            opt, index, starter_status, is_pitcher, sp, players, names, target, moves
-        )
+        per = _summarize_day(opt, index, sp, players, names, target, moves)
         per["future"] = sp != current
         periods.append(per)
     return {
@@ -354,7 +353,6 @@ def apply_optimization(
     """
     from espn_fantasy_baseball.cli import optimize as opt
     from espn_fantasy_baseball.cli import stats
-    from espn_fantasy_baseball.cli.probables import build_game_index
 
     current = current_scoring_period(client)
     start = start_period or (current + 1)
@@ -362,8 +360,10 @@ def apply_optimization(
     slot_counts = client.get_settings().settings.roster_settings.lineup_slot_counts or {}
     index = build_game_index(client)
     cap = stats.start_cap(client)
-    roster_players, _, _, _ = _roster_state(client, team_id, start)
-    blocked, _ = _blocked_starts(roster_players, index, week, cap, stats.pitcher_quality)
+    roster_players, start_slots, _, _ = _roster_state(client, team_id, start)
+    blocked, _ = _blocked_starts(
+        roster_players, start_slots, index, week, cap, stats.pitcher_quality
+    )
 
     results = []
     for sp in week:

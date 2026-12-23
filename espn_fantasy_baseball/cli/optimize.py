@@ -1,13 +1,15 @@
 """Daily lineup optimizer.
 
-For a given scoring period, decide the best legal slotting of a roster:
+For a given scoring period, decide the best legal slotting of a roster. Hitters
+and pitchers are placed separately, each by bipartite matching in priority order:
 
-- **Hitters** fill the position slots (C/1B/2B/3B/SS/OF×N/UTIL). We maximize the
-  number of *playing* hitters started (a hitter whose team is off scores 0),
-  subject to slot eligibility, via bipartite matching with priority ordering.
-- **Pitchers** fill the generic P slots. We rank probable starters first, then
-  pitchers whose team plays, then the rest, and take the top N.
-- Players currently on IL are left on IL (they're injured and can't be started).
+- **Hitters**: anyone who plays that day comes before anyone who doesn't, so the
+  number of playing hitters is as high as it can be. Among players who play,
+  current starters come first, then projected points. A better bench player
+  therefore does **not** replace a starter who also plays.
+- **Pitchers**: probable starters, then relievers whose team plays, then the
+  rest. Within a group, current starters come first, then projected points.
+- Players in an IL slot stay there.
 
 The optimizer returns a target ``{player_id: slot_id}`` assignment; the caller
 diffs it against the current lineup to produce the lineup moves to apply.
@@ -18,57 +20,74 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from espn_fantasy_baseball.cli.probables import PROBABLE, is_pitcher, starter_status
+from espn_fantasy_baseball.cli.probables import (
+    PITCHER_SLOTS,
+    PROBABLE,
+    is_pitcher,
+    starter_status,
+)
+from espn_fantasy_baseball.constants import UNAVAILABLE_INJURY_STATUSES
 from espn_fantasy_baseball.models import Player
 
 BENCH = 16
 IL = 17
-P_SLOT = 13
+RP_SLOT = 15  # reliever-eligible
+
+
+def _expand(slot_counts: dict[str, int], wanted: Callable[[int], bool]) -> list[int]:
+    return sorted(
+        int(slot) for slot, count in (slot_counts or {}).items() if wanted(int(slot))
+        for _ in range(count or 0)
+    )
 
 
 def expand_hitting_slots(slot_counts: dict[str, int]) -> list[int]:
     """List of hitting slot ids (one entry per available slot), e.g. [0,1,2,3,4,5,5,5,12]."""
-    out: list[int] = []
-    for slot_str, count in (slot_counts or {}).items():
-        slot = int(slot_str)
-        if slot in (P_SLOT, BENCH, IL):
-            continue
-        out.extend([slot] * (count or 0))
-    return sorted(out)
+    return _expand(slot_counts, lambda slot: slot not in PITCHER_SLOTS | {BENCH, IL})
 
 
-def num_pitcher_slots(slot_counts: dict[str, int]) -> int:
-    return int((slot_counts or {}).get(str(P_SLOT), 0))
+def expand_pitching_slots(slot_counts: dict[str, int]) -> list[int]:
+    """List of pitching slot ids: generic P slots, and SP / RP slots if the league has them."""
+    return _expand(slot_counts, lambda slot: slot in PITCHER_SLOTS)
 
 
-def _match_hitters(
-    hitters: list[Player],
-    slots: list[int],
-    plays: Callable[[Player], bool],
-    quality: Callable[[Player], float],
-    current_slot: dict[int, int] | None = None,
-    incumbents: set[int] | None = None,
-) -> dict[int, int]:
-    """Bipartite matching (Kuhn's) of hitters to slot-instances.
+def day_status(p: Player, index: dict[int, dict[str, list[dict]]], sp: int) -> dict[str, Any]:
+    """:func:`starter_status`, except that a player who is out counts as not playing.
 
-    Hitters are processed in priority order (plays-first, then quality) so the
-    most valuable hitters claim slots; augmenting paths still maximize how many
-    playing hitters get started. Each player prefers a slot-instance matching its
-    *current* slot, minimizing pointless lineup churn. Returns {player_id: slot_id}.
+    A probable start wins over an injury status: ESPN can list a pitcher as probable
+    before his team has formally activated him.
     """
-    current_slot = current_slot or {}
-    incumbents = incumbents or set()
+    status = starter_status(p, index, sp)
+    if p.injury_status in UNAVAILABLE_INJURY_STATUSES and status["status"] != PROBABLE:
+        return {**status, "plays": False}
+    return status
+
+
+def _match(
+    players: list[Player],
+    slots: list[int],
+    priority: Callable[[Player], tuple],
+    current_slot: dict[int, int],
+    incumbents: set[int],
+) -> dict[int, int]:
+    """Bipartite matching (Kuhn's) of players to slot-instances.
+
+    Players are processed in ``priority`` order (lowest first), so the most
+    valuable ones claim slots. Augmenting paths move earlier players to another
+    slot they can fill rather than turn a later one away. Each player prefers a
+    slot-instance matching his *current* slot, minimizing pointless lineup churn.
+    Returns {player_id: slot_id}.
+    """
     # slot-instances indexed 0..len(slots)-1, each with a concrete slot id
     slot_owner: list[int | None] = [None] * len(slots)  # player_id in each slot-instance
-
-    def eligible(p: Player, idx: int) -> bool:
-        return slots[idx] in set(p.eligible_slots or [])
+    by_id = {p.id: p for p in players}
 
     def candidate_idxs(p: Player) -> list[int]:
         # prefer: the player's own current slot, then empty/non-incumbent slots,
         # then (last resort) displace an incumbent — all to minimize churn.
+        eligible = set(p.eligible_slots or [])
         cur = current_slot.get(p.id)
-        idxs = [i for i in range(len(slots)) if eligible(p, i)]
+        idxs = [i for i, slot in enumerate(slots) if slot in eligible]
         idxs.sort(key=lambda i: (
             slots[i] != cur,
             slot_owner[i] is not None and slot_owner[i] in incumbents,
@@ -81,32 +100,14 @@ def _match_hitters(
                 continue
             seen.add(idx)
             cur = slot_owner[idx]
-            if cur is None or augment(_by_id[cur], seen):
+            if cur is None or augment(by_id[cur], seen):
                 slot_owner[idx] = p.id
                 return True
         return False
 
-    _by_id = {p.id: p for p in hitters}
-    # priority: plays first, then current starters (don't bench a playing starter
-    # for an equally-playing benched one on a shaky quality guess), then quality.
-    order = sorted(
-        hitters, key=lambda p: (not plays(p), p.id not in incumbents, -quality(p))
-    )
-    for p in order:
+    for p in sorted(players, key=priority):
         augment(p, set())
-
-    assignment: dict[int, int] = {}
-    for idx, owner in enumerate(slot_owner):
-        if owner is not None:
-            assignment[owner] = slots[idx]
-    return assignment
-
-
-RP_SLOT = 15  # reliever-eligible
-
-
-def _is_reliever(p: Player) -> bool:
-    return RP_SLOT in set(p.eligible_slots or [])
+    return {owner: slots[i] for i, owner in enumerate(slot_owner) if owner is not None}
 
 
 def pitcher_value(p: Player, status: dict[str, Any]) -> int:
@@ -120,32 +121,9 @@ def pitcher_value(p: Player, status: dict[str, Any]) -> int:
     """
     if status["status"] == PROBABLE:
         return 2
-    if status["plays"] and _is_reliever(p):
+    if status["plays"] and RP_SLOT in set(p.eligible_slots or []):
         return 1
     return 0  # non-probable starter doesn't pitch -> same as team off
-
-
-def _rank_pitchers(
-    pitchers: list[Player],
-    status_of: Callable[[Player], dict[str, Any]],
-    quality: Callable[[Player], float],
-    n_slots: int,
-    incumbents: set[int] | None = None,
-) -> dict[int, int]:
-    """Pick the top N pitchers for the generic P slots by expected contribution.
-
-    Ordered by :func:`pitcher_value` tier, then incumbency (avoid churn), then
-    quality. Probable starters and live relievers fill slots ahead of starters
-    who aren't pitching that day.
-    """
-    incumbents = incumbents or set()
-
-    def key(p: Player) -> tuple:
-        st = status_of(p)
-        return (-pitcher_value(p, st), p.id not in incumbents, -quality(p))
-
-    chosen = sorted(pitchers, key=key)[:n_slots]
-    return {p.id: P_SLOT for p in chosen}
 
 
 def optimize_period(
@@ -161,43 +139,42 @@ def optimize_period(
 
     ``current_slot`` maps player_id -> their slot this period (used to keep IL
     players in place). ``players`` should exclude nothing; IL members are pinned.
-    ``exclude_from_start`` pitchers are forced to the bench this day — used to
-    enforce the weekly SP-start cap (a start would push you over the limit).
+    ``exclude_from_start`` pitchers are kept out of the pitching slots this day —
+    used to enforce the SP-start cap (a start would push you over the limit).
     """
     quality = quality or (lambda p: 0.0)
     exclude_from_start = exclude_from_start or set()
-
-    def plays(p: Player) -> bool:
-        return starter_status(p, game_index, scoring_period_id)["plays"]
-
-    def status_of(p: Player) -> dict[str, Any]:
-        return starter_status(p, game_index, scoring_period_id)
+    hitting_slots = expand_hitting_slots(slot_counts)
 
     # Pin currently-IL players to IL (injured); they can't be started.
-    target: dict[int, int] = {}
-    active_pool: list[Player] = []
-    for p in players:
-        if current_slot.get(p.id) == IL:
-            target[p.id] = IL
-        else:
-            active_pool.append(p)
-
+    target = {p.id: IL for p in players if current_slot.get(p.id) == IL}
+    active_pool = [p for p in players if p.id not in target]
     # Players currently in a starting slot (not bench/IL) — incumbents.
     incumbents = {pid for pid, slot in current_slot.items() if slot not in (BENCH, IL)}
 
-    hitters = [p for p in active_pool if not is_pitcher(p)]
-    # capped-out pitchers are dropped from P-slot contention (fall through to bench)
-    pitchers = [p for p in active_pool if is_pitcher(p) and p.id not in exclude_from_start]
+    def status_of(p: Player) -> dict[str, Any]:
+        return day_status(p, game_index, scoring_period_id)
 
-    hit_assign = _match_hitters(
-        hitters, expand_hitting_slots(slot_counts), plays, quality, current_slot, incumbents
-    )
-    pit_assign = _rank_pitchers(
-        pitchers, status_of, quality, num_pitcher_slots(slot_counts), incumbents
-    )
+    def pitches(p: Player) -> bool:
+        """Place him as a pitcher? A two-way player bats, except on days he starts."""
+        if not is_pitcher(p) or not set(hitting_slots) & set(p.eligible_slots or []):
+            return is_pitcher(p)
+        return status_of(p)["status"] == PROBABLE and p.id not in exclude_from_start
 
-    target.update(hit_assign)
-    target.update(pit_assign)
+    hitters = [p for p in active_pool if not pitches(p)]
+    # capped-out pitchers are dropped from contention (fall through to bench)
+    pitchers = [p for p in active_pool if pitches(p) and p.id not in exclude_from_start]
+
+    target.update(_match(
+        hitters, hitting_slots,
+        lambda p: (not status_of(p)["plays"], p.id not in incumbents, -quality(p)),
+        current_slot, incumbents,
+    ))
+    target.update(_match(
+        pitchers, expand_pitching_slots(slot_counts),
+        lambda p: (-pitcher_value(p, status_of(p)), p.id not in incumbents, -quality(p)),
+        current_slot, incumbents,
+    ))
     # everyone not assigned a starting slot and not IL -> bench
     for p in active_pool:
         target.setdefault(p.id, BENCH)

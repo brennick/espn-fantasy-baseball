@@ -29,6 +29,8 @@ def test_optimize_is_a_preview_until_apply(fb, league):
     assert code == 0
     assert "Cormac Delacruz-Hill     BE → P" in out  # starting that day, was on the bench
     assert "Nico Farthingale         BE → 2B" in out  # the regular's team is off
+    # 13 are in the lineup, but one hitter is off and one pitcher is not starting that day
+    assert "11 starters playing; probable SPs: Cormac Delacruz-Hill" in out
     assert "SP starts: 4 projected / 7 cap" in out
     assert "dry-run" in out
     assert league.posted == []
