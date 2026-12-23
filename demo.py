@@ -120,7 +120,7 @@ def _record(wins: int, losses: int, points_for: float, points_against: float) ->
 
 def _season() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Play the season up to today. Returns the schedule and the standings."""
-    rng = random.Random(SEASON)
+    rng = random.Random(214)  # any seed works, this one makes a close race
     schedule = []
     totals = {t: [0, 0, 0.0, 0.0] for t in TEAMS}  # wins, losses, points for, points against
     order = list(TEAMS)

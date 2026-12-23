@@ -31,7 +31,9 @@ from espn_fantasy_baseball.cli.probables import (
 )
 from espn_fantasy_baseball.client import EspnFantasyBaseball
 from espn_fantasy_baseball.constants import resolve_stat
-from espn_fantasy_baseball.models import Player
+from espn_fantasy_baseball.models import Matchup, Player
+
+DAYS_PER_WEEK = 7
 
 # ----------------------------------------------------------------------- #
 # Read actions
@@ -553,9 +555,13 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
     """Monte-Carlo playoff probabilities from each team's weekly scoring history.
 
     Builds a Normal(mean, std) weekly-score model per team from completed
-    matchups, simulates every remaining matchup ``sims`` times, ranks each
-    simulated season by win pct (points-for tiebreak), and counts how often each
-    team lands in a playoff seed.
+    matchups, simulates every remaining regular-season matchup ``sims`` times,
+    ranks each simulated season by win pct (points-for tiebreak), and counts how
+    often each team lands in a playoff seed.
+
+    The week in progress keeps the points scored so far and simulates the days
+    that are left, today included, because ESPN leaves today out of the total
+    until its games are final.
     """
     import random
     import statistics
@@ -577,8 +583,21 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
             "scores": [],
         }
 
-    remaining: list[tuple[int, int]] = []
+    today = settings.status.latest_scoring_period or 0
+
+    def share_left(m: Matchup) -> float:
+        """How much of a matchup is still to be played, from 0 to 1."""
+        week = m.matchup_period_id or 0
+        if week != cur:
+            return 1.0 if week > cur else 0.0
+        final_days = sum(int(day) < today for day in m.home.points_by_scoring_period or {})
+        return max(0.0, 1 - final_days / DAYS_PER_WEEK)
+
+    # (home id, home points so far, away id, away points so far, share of the week left)
+    remaining: list[tuple[int, float, int, float, float]] = []
     for m in client.get_schedule().schedule or []:
+        if (m.playoff_tier_type or "NONE") != "NONE":
+            continue  # playoff rounds don't decide who makes the playoffs
         h, a = m.home, m.away
         if not (h and a and h.team_id in teams and a.team_id in teams):
             continue
@@ -587,8 +606,10 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
                 teams[h.team_id]["scores"].append(h.total_points)
             if a.total_points is not None:
                 teams[a.team_id]["scores"].append(a.total_points)
-        elif (m.matchup_period_id or 0) > cur:
-            remaining.append((h.team_id, a.team_id))
+        else:
+            remaining.append(
+                (h.team_id, h.total_points or 0.0, a.team_id, a.total_points or 0.0, share_left(m))
+            )
 
     for t in teams.values():
         s = t["scores"]
@@ -601,12 +622,13 @@ def playoff_odds(client: EspnFantasyBaseball, *, sims: int = 10000) -> dict[str,
     for _ in range(sims):
         w = {tid: teams[tid]["base"] for tid in ids}
         pf = {tid: teams[tid]["pf"] for tid in ids}
-        for hid, aid in remaining:
-            hs = random.gauss(teams[hid]["mean"], teams[hid]["std"])
-            as_ = random.gauss(teams[aid]["mean"], teams[aid]["std"])
-            pf[hid] += hs
-            pf[aid] += as_
-            w[hid if hs >= as_ else aid] += 1
+        for hid, h_pts, aid, a_pts, left in remaining:
+            # variance grows with days played, so the spread scales by the square root
+            h_rest = random.gauss(teams[hid]["mean"] * left, teams[hid]["std"] * left**0.5)
+            a_rest = random.gauss(teams[aid]["mean"] * left, teams[aid]["std"] * left**0.5)
+            pf[hid] += h_rest  # the standings already include the points so far
+            pf[aid] += a_rest
+            w[hid if h_pts + h_rest >= a_pts + a_rest else aid] += 1
         order = sorted(ids, key=lambda tid: (w[tid], pf[tid]), reverse=True)
         for tid in order[:playoff_n]:
             made[tid] += 1
